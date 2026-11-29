@@ -12,6 +12,7 @@ import { commerceFulfillments } from '../../database/schema/commerce-fulfillment
 import { commerceRefunds } from '../../database/schema/commerce-refunds';
 import { commerceRefundLineItems } from '../../database/schema/commerce-refund-line-items';
 import { commerceProducts } from '../../database/schema/commerce-products';
+import { lockCatalogForErasure } from '../commerce/product.service';
 import { commerceProductVariants } from '../../database/schema/commerce-product-variants';
 import { commerceCollections } from '../../database/schema/commerce-collections';
 import { commerceCollectionProducts } from '../../database/schema/commerce-collection-products';
@@ -716,6 +717,9 @@ export class IntegrationService {
       if (!integration) {
         return { found: false };
       }
+
+      // Before any row lock: waits for product writes in flight and holds new ones until this commits (see the helper).
+      await lockCatalogForErasure(tx, integration.id);
 
       await this.purgeIntegrationCommerceData(tx, integration.workspaceId, integration.id);
 

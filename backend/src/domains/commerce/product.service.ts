@@ -23,6 +23,39 @@ export interface NormalizedProduct {
 
 const DEFAULT_LIST_LIMIT = 20;
 
+/**
+ * ON CONFLICT condition: write only if the stored row has no source version, or the incoming one is at least as new
+ * (providers guarantee no webhook order). Stricter than orders' NOT_STALE: a missing or unparseable incoming version
+ * compares as NULL, so it can neither overwrite a versioned row nor erase its version. Equal versions still write, so
+ * retries and re-imports re-apply.
+ */
+const notOlder = (table: 'commerce_products' | 'commerce_product_variants') =>
+  sql.raw(`${table}.source_updated_at IS NULL OR excluded.source_updated_at >= ${table}.source_updated_at`);
+
+/** A fixed, locale-independent row-lock order, so concurrent product batches that share rows cannot deadlock. */
+const byExternalId = (a: { externalId: string }, b: { externalId: string }) =>
+  a.externalId < b.externalId ? -1 : a.externalId > b.externalId ? 1 : 0;
+
+/**
+ * Orders product writes against Shopify shop/redact erasure of one integration. A product write holds its product rows
+ * while it writes variants; erasure deletes variants before products. Row locks cannot order the two, because erasure
+ * cannot lock a product that is created after it starts. So writes take this shared (they do not block each other) and
+ * erasure takes it exclusive, each before its first row lock, so the two never hold catalog rows at the same time.
+ * It orders them only: it does not stop a write that runs after an erasure from storing data again.
+ *
+ * A write waits only a bounded time: each waiter holds a pooled connection, so unbounded waits for one store's erasure
+ * could starve every tenant. On timeout the write fails (55P03) and the caller's retry/backoff applies.
+ */
+const catalogLockKey = (integrationId: string) => `catalog-erasure:${integrationId}`;
+export const CATALOG_LOCK_WAIT_MS = 5_000;
+export async function lockCatalogForWrite(tx: Pick<DatabaseService['client'], 'execute'>, integrationId: string, waitMs: number) {
+  await tx.execute(sql`select set_config('lock_timeout', ${`${waitMs}ms`}, true)`);
+  await tx.execute(sql`select pg_advisory_xact_lock_shared(hashtextextended(${catalogLockKey(integrationId)}, 0))`);
+  await tx.execute(sql`set local lock_timeout to default`); // the limit is for this lock only, not later row locks
+}
+export const lockCatalogForErasure = (tx: Pick<DatabaseService['client'], 'execute'>, integrationId: string) =>
+  tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${catalogLockKey(integrationId)}, 0))`);
+
 export interface ProductVariantListItem {
   id: string;
   sku: string | null;
@@ -50,6 +83,9 @@ export interface ProductListPage {
  */
 @Injectable()
 export class ProductService {
+  /** How long a write waits behind an erasure; a property so a test can hold an erasure open for longer. */
+  catalogLockWaitMs = CATALOG_LOCK_WAIT_MS;
+
   constructor(private readonly database: DatabaseService) {}
 
   /**
@@ -58,6 +94,10 @@ export class ProductService {
    * imports/reconciliation must not create duplicates. Variants are
    * linked to their parent product via the ids `products` upsert returns,
    * not the input order, so this is safe to call with partial re-imports.
+   *
+   * One transaction: the product upsert locks every conflicting row until commit (even rows the version condition
+   * rejects), so writers of the same product run one after another and cannot interleave their variant writes. A
+   * rejected (older) product is not returned, so its variants are skipped with it.
    */
   async upsertMany(
     workspaceId: string,
@@ -69,65 +109,70 @@ export class ProductService {
       return { productsWritten: 0, variantsWritten: 0 };
     }
 
-    const productRows = await this.database.client
-      .insert(commerceProducts)
-      .values(
-        products.map((product) => ({
-          workspaceId,
-          integrationId,
-          provider,
-          externalId: product.externalId,
-          title: product.title,
-          sourceUpdatedAt: product.sourceUpdatedAt,
-        })),
-      )
-      .onConflictDoUpdate({
-        target: [commerceProducts.workspaceId, commerceProducts.provider, commerceProducts.externalId],
-        set: {
-          title: sql`excluded.title`,
-          sourceUpdatedAt: sql`excluded.source_updated_at`,
-          updatedAt: new Date(),
-        },
-      })
-      .returning({ id: commerceProducts.id, externalId: commerceProducts.externalId });
-
-    const productIdByExternalId = new Map(productRows.map((row) => [row.externalId, row.id]));
-
-    const variantValues = products.flatMap((product) => {
-      const productId = productIdByExternalId.get(product.externalId);
-      if (!productId) {
-        return [];
-      }
-      return product.variants.map((variant) => ({
-        workspaceId,
-        integrationId,
-        provider,
-        productId,
-        ...variant,
-      }));
-    });
-
-    if (variantValues.length > 0) {
-      await this.database.client
-        .insert(commerceProductVariants)
-        .values(variantValues)
+    return this.database.transaction(async (db) => {
+      await lockCatalogForWrite(db, integrationId, this.catalogLockWaitMs); // before any row lock
+      const productRows = await db
+        .insert(commerceProducts)
+        .values(
+          [...products].sort(byExternalId).map((product) => ({
+            workspaceId,
+            integrationId,
+            provider,
+            externalId: product.externalId,
+            title: product.title,
+            sourceUpdatedAt: product.sourceUpdatedAt,
+          })),
+        )
         .onConflictDoUpdate({
-          target: [
-            commerceProductVariants.workspaceId,
-            commerceProductVariants.provider,
-            commerceProductVariants.externalId,
-          ],
+          target: [commerceProducts.workspaceId, commerceProducts.provider, commerceProducts.externalId],
           set: {
-            sku: sql`excluded.sku`,
-            price: sql`excluded.price`,
-            inventoryQuantity: sql`excluded.inventory_quantity`,
+            title: sql`excluded.title`,
             sourceUpdatedAt: sql`excluded.source_updated_at`,
             updatedAt: new Date(),
           },
-        });
-    }
+          setWhere: notOlder('commerce_products'),
+        })
+        .returning({ id: commerceProducts.id, externalId: commerceProducts.externalId });
 
-    return { productsWritten: products.length, variantsWritten: variantValues.length };
+      const productIdByExternalId = new Map(productRows.map((row) => [row.externalId, row.id]));
+
+      const variantValues = products.flatMap((product) => {
+        const productId = productIdByExternalId.get(product.externalId);
+        if (!productId) {
+          return [];
+        }
+        return product.variants.map((variant) => ({
+          workspaceId,
+          integrationId,
+          provider,
+          productId,
+          ...variant,
+        }));
+      });
+
+      if (variantValues.length > 0) {
+        await db
+          .insert(commerceProductVariants)
+          .values(variantValues.sort(byExternalId))
+          .onConflictDoUpdate({
+            target: [
+              commerceProductVariants.workspaceId,
+              commerceProductVariants.provider,
+              commerceProductVariants.externalId,
+            ],
+            set: {
+              sku: sql`excluded.sku`,
+              price: sql`excluded.price`,
+              inventoryQuantity: sql`excluded.inventory_quantity`,
+              sourceUpdatedAt: sql`excluded.source_updated_at`,
+              updatedAt: new Date(),
+            },
+            setWhere: notOlder('commerce_product_variants'),
+          });
+      }
+
+      return { productsWritten: products.length, variantsWritten: variantValues.length };
+    });
   }
 
   /**
