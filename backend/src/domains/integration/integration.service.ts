@@ -717,6 +717,15 @@ export class IntegrationService {
         return { found: false };
       }
 
+      // Same lock order as ProductService.upsertMany — product rows (by external id, byte order) before variants.
+      // Deleting variants first would otherwise deadlock with a product write in flight and abort this erasure.
+      await tx
+        .select({ id: commerceProducts.id })
+        .from(commerceProducts)
+        .where(and(eq(commerceProducts.workspaceId, integration.workspaceId), eq(commerceProducts.integrationId, integration.id)))
+        .orderBy(sql`${commerceProducts.externalId} collate "C"`)
+        .for('update');
+
       await this.purgeIntegrationCommerceData(tx, integration.workspaceId, integration.id);
 
       // Catalog data — integration-scoped, not customer-scoped, so out of purgeIntegrationCommerceData's remit.

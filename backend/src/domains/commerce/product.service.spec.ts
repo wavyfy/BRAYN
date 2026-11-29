@@ -19,6 +19,11 @@ function makeVariantInsertChain() {
   return chain;
 }
 
+/** `upsertMany` writes inside one transaction; the mock hands the same client back as the transaction. */
+function writableDatabase(client: unknown) {
+  return { client, transaction: async <T>(fn: (tx: unknown) => Promise<T>) => fn(client) } as unknown as DatabaseService;
+}
+
 function makeSelectChain(result: unknown) {
   const chain: Record<string, unknown> = {
     from: vi.fn(() => chain),
@@ -73,7 +78,7 @@ describe('ProductService', () => {
       const variantChain = makeVariantInsertChain();
       const insert = vi.fn().mockReturnValueOnce(productChain).mockReturnValueOnce(variantChain);
       const client = { insert };
-      const service = new ProductService({ client } as unknown as DatabaseService);
+      const service = new ProductService(writableDatabase(client));
 
       const result = await service.upsertMany('ws_1', 'int_1', 'shopify', [product]);
 
@@ -105,7 +110,7 @@ describe('ProductService', () => {
       const productChain = makeProductInsertChain([]);
       const insert = vi.fn().mockReturnValueOnce(productChain);
       const client = { insert };
-      const service = new ProductService({ client } as unknown as DatabaseService);
+      const service = new ProductService(writableDatabase(client));
 
       const result = await service.upsertMany('ws_1', 'int_1', 'shopify', [product]);
 
