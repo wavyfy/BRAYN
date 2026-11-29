@@ -12,6 +12,7 @@ import { commerceFulfillments } from '../../database/schema/commerce-fulfillment
 import { commerceRefunds } from '../../database/schema/commerce-refunds';
 import { commerceRefundLineItems } from '../../database/schema/commerce-refund-line-items';
 import { commerceProducts } from '../../database/schema/commerce-products';
+import { lockCatalogForErasure } from '../commerce/product.service';
 import { commerceProductVariants } from '../../database/schema/commerce-product-variants';
 import { commerceCollections } from '../../database/schema/commerce-collections';
 import { commerceCollectionProducts } from '../../database/schema/commerce-collection-products';
@@ -717,14 +718,8 @@ export class IntegrationService {
         return { found: false };
       }
 
-      // Same lock order as ProductService.upsertMany — product rows (by external id, byte order) before variants.
-      // Deleting variants first would otherwise deadlock with a product write in flight and abort this erasure.
-      await tx
-        .select({ id: commerceProducts.id })
-        .from(commerceProducts)
-        .where(and(eq(commerceProducts.workspaceId, integration.workspaceId), eq(commerceProducts.integrationId, integration.id)))
-        .orderBy(sql`${commerceProducts.externalId} collate "C"`)
-        .for('update');
+      // Before any row lock: waits for product writes in flight and holds new ones until this commits (see the helper).
+      await lockCatalogForErasure(tx, integration.id);
 
       await this.purgeIntegrationCommerceData(tx, integration.workspaceId, integration.id);
 

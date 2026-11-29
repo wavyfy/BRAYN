@@ -32,12 +32,29 @@ const DEFAULT_LIST_LIMIT = 20;
 const notOlder = (table: 'commerce_products' | 'commerce_product_variants') =>
   sql.raw(`${table}.source_updated_at IS NULL OR excluded.source_updated_at >= ${table}.source_updated_at`);
 
-/**
- * A fixed, locale-independent row-lock order, so concurrent batches that share rows cannot deadlock. Anything else that
- * locks several of these rows (shop/redact erasure) must use the same order.
- */
+/** A fixed, locale-independent row-lock order, so concurrent product batches that share rows cannot deadlock. */
 const byExternalId = (a: { externalId: string }, b: { externalId: string }) =>
   a.externalId < b.externalId ? -1 : a.externalId > b.externalId ? 1 : 0;
+
+/**
+ * Orders product writes against Shopify shop/redact erasure of one integration. A product write holds its product rows
+ * while it writes variants; erasure deletes variants before products. Row locks cannot order the two, because erasure
+ * cannot lock a product that is created after it starts. So writes take this shared (they do not block each other) and
+ * erasure takes it exclusive, each before its first row lock, so the two never hold catalog rows at the same time.
+ * It orders them only: it does not stop a write that runs after an erasure from storing data again.
+ *
+ * A write waits only a bounded time: each waiter holds a pooled connection, so unbounded waits for one store's erasure
+ * could starve every tenant. On timeout the write fails (55P03) and the caller's retry/backoff applies.
+ */
+const catalogLockKey = (integrationId: string) => `catalog-erasure:${integrationId}`;
+export const CATALOG_LOCK_WAIT_MS = 5_000;
+export async function lockCatalogForWrite(tx: Pick<DatabaseService['client'], 'execute'>, integrationId: string, waitMs: number) {
+  await tx.execute(sql`select set_config('lock_timeout', ${`${waitMs}ms`}, true)`);
+  await tx.execute(sql`select pg_advisory_xact_lock_shared(hashtextextended(${catalogLockKey(integrationId)}, 0))`);
+  await tx.execute(sql`set local lock_timeout to default`); // the limit is for this lock only, not later row locks
+}
+export const lockCatalogForErasure = (tx: Pick<DatabaseService['client'], 'execute'>, integrationId: string) =>
+  tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${catalogLockKey(integrationId)}, 0))`);
 
 export interface ProductVariantListItem {
   id: string;
@@ -66,6 +83,9 @@ export interface ProductListPage {
  */
 @Injectable()
 export class ProductService {
+  /** How long a write waits behind an erasure; a property so a test can hold an erasure open for longer. */
+  catalogLockWaitMs = CATALOG_LOCK_WAIT_MS;
+
   constructor(private readonly database: DatabaseService) {}
 
   /**
@@ -90,6 +110,7 @@ export class ProductService {
     }
 
     return this.database.transaction(async (db) => {
+      await lockCatalogForWrite(db, integrationId, this.catalogLockWaitMs); // before any row lock
       const productRows = await db
         .insert(commerceProducts)
         .values(

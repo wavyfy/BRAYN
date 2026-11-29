@@ -62,7 +62,6 @@ function makeChain(finalResult: unknown) {
     from: vi.fn(() => chain),
     where: vi.fn(() => chain),
     orderBy: vi.fn(() => chain),
-    for: vi.fn(() => chain),
     limit: vi.fn(async () => finalResult),
     then: (resolve: (value: unknown) => void) => resolve(finalResult),
   };
@@ -1081,7 +1080,7 @@ describe('IntegrationService', () => {
     }
 
     function makeService(tx: ReturnType<typeof makeTx>) {
-      const database = { transaction: vi.fn((fn: (tx: unknown) => unknown) => fn({ select: tx.select, delete: tx.delete, update: tx.update })) };
+      const database = { transaction: vi.fn((fn: (tx: unknown) => unknown) => fn({ select: tx.select, delete: tx.delete, update: tx.update, execute: vi.fn() })) };
       return new IntegrationService(database as unknown as DatabaseService, makeConfig(), makeRegistry(), makeImportRunService(), makeReconciliationRunService(), makeEventBus());
     }
 
@@ -1098,9 +1097,8 @@ describe('IntegrationService', () => {
 
     it('erases commerce data, catalog data, and disconnects + clears credentials and shopDomain', async () => {
       const integration = { id: 'int_1', workspaceId: 'ws_1', provider: 'shopify', status: 'connected', credentials: 'encrypted-blob', shopDomain: 'wavyfyy.myshopify.com' };
-      // The product row lock, then purgeIntegrationCommerceData's own selects: linked (canonicalCustomerId) rows, then none
-      // candidate → no further selects.
-      const tx = makeTx(integration, [[], []]);
+      // purgeIntegrationCommerceData's own selects: linked (canonicalCustomerId) rows, then none candidate → no further selects.
+      const tx = makeTx(integration, [[]]);
       const service = makeService(tx);
 
       const result = await service.eraseIntegrationForShopRedact('int_1');

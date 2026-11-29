@@ -21,7 +21,8 @@ function makeVariantInsertChain() {
 
 /** `upsertMany` writes inside one transaction; the mock hands the same client back as the transaction. */
 function writableDatabase(client: unknown) {
-  return { client, transaction: async <T>(fn: (tx: unknown) => Promise<T>) => fn(client) } as unknown as DatabaseService;
+  const tx = { ...(client as object), execute: vi.fn(async () => undefined) }; // execute = the catalog advisory lock
+  return { client, transaction: async <T>(fn: (tx: unknown) => Promise<T>) => fn(tx) } as unknown as DatabaseService;
 }
 
 function makeSelectChain(result: unknown) {

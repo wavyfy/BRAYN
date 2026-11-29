@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import type { ConfigService } from '@nestjs/config';
 import { DatabaseService } from '../../database/database.service';
@@ -68,11 +68,16 @@ describe('Product source-version ordering (real DB)', { timeout: 90_000 }, () =>
     variants: [{ id: `${externalId}-v1`, sku: `sku-${n}`, price: `${n}.00`, qty: n, at: at?.toISOString() ?? null }],
   });
 
+  /** Gates are opened after every test, even a failed one, so no transaction is left holding locks. */
+  const heldGates: (() => void)[] = [];
+  afterEach(() => heldGates.splice(0).forEach((open) => open()));
+
   /** The same database, but a writer using it waits just before writing variants, inside whatever transaction it holds. */
   function pauseBeforeVariantWrite() {
     let release!: () => void;
     let reachedVariants!: (backendPid: number) => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
+    heldGates.push(() => release());
     /** Resolves, with the writer's Postgres backend pid, once it is paused holding its product row locks. */
     const reached = new Promise<number>((resolve) => (reachedVariants = resolve));
     const pausing = (client: DatabaseService['client']): DatabaseService['client'] =>
@@ -116,6 +121,17 @@ describe('Product source-version ordering (real DB)', { timeout: 90_000 }, () =>
       await new Promise((resolve) => setTimeout(resolve, 250));
     }
     throw new Error('nothing ever waited on the paused writer, so the overlap was not exercised');
+  }
+
+  /** The pid of a session (other than `except`) blocked by any of `blockers`. Fails after 30 s. */
+  async function blockedPid(blockers: number[], except = 0): Promise<number> {
+    const list = sql.join(blockers.map((pid) => sql`${pid}::int`), sql`, `);
+    for (let attempt = 0; attempt < 120; attempt++) {
+      const { rows } = await database.client.execute<{ pid: number }>(sql`select pid from pg_stat_activity where pg_blocking_pids(pid) && array[${list}] and pid <> ${except}::int`);
+      if (rows.length > 0) return rows[0].pid;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    throw new Error('the writers never overlapped, so the lock order was not exercised');
   }
 
   beforeAll(async () => {
@@ -226,7 +242,7 @@ describe('Product source-version ordering (real DB)', { timeout: 90_000 }, () =>
     expect((await stored('redact', workspaceC)).rowCount).toBe(0);
     const variants = await database.client.select().from(commerceProductVariants).where(eq(commerceProductVariants.workspaceId, workspaceC));
     expect(variants).toEqual([]);
-    expect(blockedOn).toContain('commerce_product'); // the overlap really happened
+    expect(blockedOn).toContain('pg_advisory_xact_lock'); // the overlap really happened
   });
 
   it('a row with no stored version accepts the next write, versioned or not', async () => {
@@ -284,16 +300,14 @@ describe('Product source-version ordering (real DB)', { timeout: 90_000 }, () =>
     const { slowDatabase, reached, release } = pauseBeforeVariantWrite();
 
     const older = new ProductService(slowDatabase).upsertMany(workspaceA, integrationA, 'shopify', [version('race', 2, T2)]);
-    await reached;
-    let newerDone = false;
-    const newer = write(version('race', 3, T3)).then(() => (newerDone = true));
-    await new Promise((resolve) => setTimeout(resolve, 3_000)); // time for the newer writer to finish if nothing blocks it
-    const newerFinishedWhileOlderPaused = newerDone;
+    const olderPid = await reached;
+    const newer = write(version('race', 3, T3));
+    // Without serialization the newer writer would finish instead of waiting, and this wait fails the test.
+    await waitForSessionBlockedBy(olderPid);
     release();
     await Promise.all([older, newer]);
 
     expect(await stored('race')).toEqual(fully('race', 3, T3));
-    expect(newerFinishedWhileOlderPaused).toBe(false); // serialized on the product row lock
   });
 
   it('many concurrent versions converge on the newest, with product and variants from the same version', async () => {
@@ -308,12 +322,12 @@ describe('Product source-version ordering (real DB)', { timeout: 90_000 }, () =>
   it('concurrent batches listing the same products in opposite order do not deadlock (forced overlap)', async () => {
     const ids = Array.from({ length: 12 }, (_, i) => `lock-${String(i).padStart(2, '0')}`);
     await write(...ids.map((id) => version(id, 1, T1)));
-    const pause = () => new Promise((resolve) => setTimeout(resolve, 2_500));
 
     // A third transaction holds a middle row. Without a fixed lock order, each writer takes its own end of the list and
     // then waits here; once released, each needs a row the other holds.
     let writers!: Promise<PromiseSettledResult<unknown>[]>;
     await database.transaction(async (tx) => {
+      const holderPid = (await tx.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`)).rows[0].pid;
       await tx
         .select()
         .from(commerceProducts)
@@ -321,10 +335,10 @@ describe('Product source-version ordering (real DB)', { timeout: 90_000 }, () =>
         .for('update');
       const ascending = write(...ids.map((id) => version(id, 2, T2)));
       writers = Promise.allSettled([ascending]);
-      await pause();
+      const ascendingPid = await blockedPid([holderPid]);
       const descending = write(...[...ids].reverse().map((id) => version(id, 3, T3)));
       writers = Promise.allSettled([ascending, descending]);
-      await pause();
+      await blockedPid([holderPid, ascendingPid], ascendingPid);
     });
 
     expect((await writers).map((result) => result.status)).toEqual(['fulfilled', 'fulfilled']);
