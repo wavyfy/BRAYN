@@ -46,8 +46,10 @@ describe('Shopify app-installed store lifecycle (real DB)', { timeout: 30_000 },
     return { body, headers: { 'x-shopify-topic': 'customers/create', 'x-shopify-shop-domain': shopDomain, 'x-shopify-hmac-sha256': sign(body, secret), 'x-shopify-webhook-id': randomUUID() } };
   }
 
+  const shopId = String(1_000_000_000 + Math.floor(Math.random() * 1e12));
+
   function uninstallDelivery() {
-    const body = JSON.stringify({ id: 1, myshopify_domain: shopDomain });
+    const body = JSON.stringify({ id: Number(shopId), myshopify_domain: shopDomain });
     return {
       body,
       headers: { 'x-shopify-topic': 'app/uninstalled', 'x-shopify-shop-domain': shopDomain, 'x-shopify-hmac-sha256': sign(body, appSecret) },
@@ -80,6 +82,7 @@ describe('Shopify app-installed store lifecycle (real DB)', { timeout: 30_000 },
     await integrationService.connect(workspaceId, 'shopify');
     // The exact credential shape the OAuth callback stores — no webhookSecret.
     await integrationService.setCredentials(workspaceId, 'shopify', { shopDomain, accessToken: 'unused-in-this-test', grantType: 'authorization_code' });
+    await integrationService.recordShopifyShopId([(await integrationRow()).id], shopId);
   }, 30_000);
 
   afterAll(async () => {

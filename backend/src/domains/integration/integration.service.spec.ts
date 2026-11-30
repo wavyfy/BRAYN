@@ -218,7 +218,8 @@ describe('IntegrationService', () => {
       const adapter = { verifyConnection: vi.fn(async () => true) };
       const disconnectedIntegration = { id: 'int_1', workspaceId: 'ws_1', provider: 'shopify', status: 'connected', credentials: null };
       const updateChain = makeChain([{ ...disconnectedIntegration, credentials: 'new-encrypted-blob' }]);
-      const client = { select: makeSelectQueue([[disconnectedIntegration]]), update: vi.fn(() => updateChain) };
+      // connectCredentials() reads the row for its stored shop id, then setCredentials() reads it again.
+      const client = { select: makeSelectQueue([[disconnectedIntegration], [disconnectedIntegration]]), update: vi.fn(() => updateChain) };
       const service = new IntegrationService(
         { client } as unknown as DatabaseService,
         makeConfig(),
@@ -241,7 +242,7 @@ describe('IntegrationService', () => {
     it('verifies via the registered adapter, then stores the credentials encrypted', async () => {
       const existing = { id: 'int_1', workspaceId: 'ws_1', provider: 'shopify', status: 'connected', credentials: null };
       const updateChain = makeChain([existing]);
-      const client = { select: makeSelectQueue([[existing]]), update: vi.fn(() => updateChain) };
+      const client = { select: makeSelectQueue([[existing], [existing]]), update: vi.fn(() => updateChain) };
       const verifyConnection = vi.fn(async () => true);
       const service = new IntegrationService(
         { client } as unknown as DatabaseService,

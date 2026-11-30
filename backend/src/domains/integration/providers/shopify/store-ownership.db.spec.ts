@@ -49,6 +49,7 @@ describe('Shopify store ownership (real DB)', { timeout: 60_000 }, () => {
     accessToken,
     grantType: 'authorization_code',
   });
+  const newShopId = () => String(1_000_000 + Math.floor(Math.random() * 1e9));
   const sign = (body: string) =>
     createHmac('sha256', appSecret).update(body, 'utf8').digest('base64');
 
@@ -236,7 +237,7 @@ describe('Shopify store ownership (real DB)', { timeout: 60_000 }, () => {
     const [a, b] = [await workspace(), await workspace()];
     const shop = newShop();
     expect(await oauth(a, shop)).toBe('ok');
-    await addCustomer(a, 'c-1');
+    await addCustomer(a, '1001');
     await service.disconnect(a, 'shopify');
 
     expect(await oauth(b, shop)).toBe('owned_elsewhere');
@@ -248,8 +249,10 @@ describe('Shopify store ownership (real DB)', { timeout: 60_000 }, () => {
     const a = await workspace();
     const shop = newShop();
     expect(await oauth(a, shop)).toBe('ok');
-    await addCustomer(a, 'c-1');
-    const body = JSON.stringify({ id: 1, myshopify_domain: shop });
+    await addCustomer(a, '1001');
+    const shopId = newShopId();
+    expect(await service.recordShopifyShopId([(await row(a)).id], shopId)).toBe('ok');
+    const body = JSON.stringify({ id: Number(shopId), myshopify_domain: shop });
     await uninstall.handle(body, {
       'x-shopify-topic': 'app/uninstalled',
       'x-shopify-shop-domain': shop,
@@ -271,21 +274,21 @@ describe('Shopify store ownership (real DB)', { timeout: 60_000 }, () => {
       const [a, b, c] = [await workspace(), await workspace(), await workspace()];
       const shop = newShop();
       expect(await oauth(a, shop)).toBe('ok');
-      await addCustomer(a, 'c-1');
+      await addCustomer(a, '1001');
       await service.disconnect(a, 'shopify');
       // A historical state the pre-check now prevents (A still holds data); written directly, as pre-0053 code could.
       await service.connect(b, 'shopify');
       await service.setCredentials(b, 'shopify', creds(shop));
-      await addCustomer(b, 'c-1');
-      await addCustomer(b, 'c-2');
+      await addCustomer(b, '1001');
+      await addCustomer(b, '1002');
       expect(await oauth(c, newShop())).toBe('ok');
-      await addCustomer(c, 'c-1');
+      await addCustomer(c, '1001');
       // B is the most recently updated: the old resolver would have touched only B and left A's copy behind.
       await db.client
         .update(integrations)
         .set({ lastSyncError: null })
         .where(eq(integrations.id, (await row(b)).id));
-      return { a, b, c, shop };
+      return { a, b, c, shop, shopId: newShopId() };
     }
     const deliver = (topic: string, payload: object) => {
       const body = JSON.stringify(payload);
@@ -293,19 +296,20 @@ describe('Shopify store ownership (real DB)', { timeout: 60_000 }, () => {
     };
 
     it('customers/redact erases the customer in every workspace holding the store, and nowhere else', async () => {
-      const { a, b, c, shop } = await ambiguous();
+      const { a, b, c, shop, shopId } = await ambiguous();
       await deliver('customers/redact', {
+        shop_id: shopId,
         shop_domain: shop.toUpperCase(),
-        customer: { id: 'c-1' },
+        customer: { id: '1001' },
       });
       expect(await customerCount(a)).toBe(0);
-      expect(await customerCount(b)).toBe(1); // c-2 is another customer
+      expect(await customerCount(b)).toBe(1); // 1002 is another customer
       expect(await customerCount(c)).toBe(1); // same external id, different store
     });
 
     it('shop/redact erases every row holding the store (live and disconnected) and leaves other stores alone', async () => {
-      const { a, b, c, shop } = await ambiguous();
-      await deliver('shop/redact', { shop_domain: shop });
+      const { a, b, c, shop, shopId } = await ambiguous();
+      await deliver('shop/redact', { shop_id: shopId, shop_domain: shop });
       for (const id of [a, b]) {
         const r = await row(id);
         expect(r.status).toBe('disconnected');
@@ -316,16 +320,18 @@ describe('Shopify store ownership (real DB)', { timeout: 60_000 }, () => {
       expect((await row(c)).status).toBe('connected');
       expect(await customerCount(c)).toBe(1);
       // A repeat delivery is a safe no-op; the store is now free for a fresh connection.
-      await deliver('shop/redact', { shop_domain: shop });
+      await deliver('shop/redact', { shop_id: shopId, shop_domain: shop });
       expect(await oauth(c, shop)).toBe('different_store');
       expect(await oauth(await workspace(), shop)).toBe('ok');
     });
 
     it('customers/data_request is recorded for each workspace holding the store, never for an unrelated one', async () => {
-      const { a, b, c, shop } = await ambiguous();
+      const { a, b, c, shop, shopId } = await ambiguous();
       await deliver('customers/data_request', {
+        shop_id: shopId,
+        data_request: { id: 1 },
         shop_domain: shop,
-        customer: { id: 'c-1' },
+        customer: { id: '1001' },
         orders_requested: [],
       });
       const records = await db.client
@@ -345,7 +351,7 @@ describe('Shopify store ownership (real DB)', { timeout: 60_000 }, () => {
       expect(await oauth(b, shop)).toBe('ok');
       await expect(service.connect(a, 'shopify')).rejects.toThrow(STORE_OWNED_ELSEWHERE_MESSAGE);
       // Same when the other holder is disconnected but still has the store data.
-      await addCustomer(b, 'c-1');
+      await addCustomer(b, '1001');
       await service.disconnect(b, 'shopify');
       await expect(service.connect(a, 'shopify')).rejects.toThrow(STORE_OWNED_ELSEWHERE_MESSAGE);
       expect((await row(a)).status).toBe('disconnected');
@@ -355,7 +361,7 @@ describe('Shopify store ownership (real DB)', { timeout: 60_000 }, () => {
       const a = await workspace();
       const shop = newShop();
       expect(await oauth(a, shop)).toBe('ok');
-      await addCustomer(a, 'c-1');
+      await addCustomer(a, '1001');
       await service.disconnect(a, 'shopify');
       const racers = await Promise.all([workspace(), workspace(), workspace()]);
       const results = await Promise.all(racers.map((id) => oauth(id, shop)));
@@ -415,6 +421,7 @@ describe('Shopify store ownership (real DB)', { timeout: 60_000 }, () => {
         shop_id: 954889,
         shop_domain: shop,
         customer: { id: 191167, email: 'jane@example.com' },
+        data_request: { id: 9999 },
       };
       const outcomes = await Promise.allSettled([
         deliverWithId(id, 'customers/data_request', payload),
@@ -442,24 +449,25 @@ describe('Shopify store ownership (real DB)', { timeout: 60_000 }, () => {
       const [a, b] = [await workspace(), await workspace()];
       const shop = newShop();
       expect(await oauth(a, shop)).toBe('ok');
-      await addCustomer(a, 'c-1');
+      await addCustomer(a, '1001');
       await service.disconnect(a, 'shopify');
       // b: a second holder (historical duplicate); the first holder's erasure fails once.
       await service.connect(b, 'shopify');
       await service.setCredentials(b, 'shopify', creds(shop));
-      await addCustomer(b, 'c-1');
+      await addCustomer(b, '1001');
       const id = `wh-${randomUUID()}`;
       const erase = vi
         .spyOn(service, 'eraseIntegrationForShopRedact')
         .mockRejectedValueOnce(Object.assign(new Error('simulated'), { code: '40P01' }));
 
-      await expect(deliverWithId(id, 'shop/redact', { shop_domain: shop })).rejects.toThrow(
+      const payload = { shop_id: newShopId(), shop_domain: shop };
+      await expect(deliverWithId(id, 'shop/redact', payload)).rejects.toThrow(
         'simulated',
       );
       expect(await auditRow(id)).toMatchObject({ status: 'failed', error: '40P01' });
       expect(await customerCount(b)).toBe(1); // nothing claimed as done
 
-      await deliverWithId(id, 'shop/redact', { shop_domain: shop });
+      await deliverWithId(id, 'shop/redact', payload);
       erase.mockRestore();
       expect(await auditRow(id)).toMatchObject({
         status: 'processed',
@@ -482,6 +490,7 @@ describe('Shopify store ownership (real DB)', { timeout: 60_000 }, () => {
       ]);
       const id = `wh-${randomUUID()}`;
       await deliverWithId(id, 'customers/redact', {
+        shop_id: newShopId(),
         shop_domain: shop,
         customer: { id: 424242 },
         orders_to_redact: [299938],
@@ -539,18 +548,17 @@ describe('Shopify store ownership (real DB)', { timeout: 60_000 }, () => {
           .from(shopifyComplianceWebhooks)
           .where(eq(shopifyComplianceWebhooks.webhookId, webhookId))
       )[0];
-    const newShopId = () => String(1_000_000 + Math.floor(Math.random() * 1e9));
 
     it('a compliance request under a changed domain alias still reaches the store by shop_id', async () => {
       const a = await workspace();
       const [oldDomain, alias, shopId] = [newShop(), newShop(), newShopId()];
       expect(await service.connectStore(a, 'shopify', creds(oldDomain), shopId)).toBe('ok');
-      await addCustomer(a, 'c-1');
+      await addCustomer(a, '1001');
       const id = `wh-${randomUUID()}`;
       await deliverWithId(id, 'customers/redact', {
         shop_id: Number(shopId),
         shop_domain: alias,
-        customer: { id: 'c-1' },
+        customer: { id: '1001' },
       });
       expect(await customerCount(a)).toBe(0);
       expect(await auditRow(id)).toMatchObject({
@@ -565,19 +573,19 @@ describe('Shopify store ownership (real DB)', { timeout: 60_000 }, () => {
       const [domain, alias, shopId] = [newShop(), newShop(), newShopId()];
       expect(await oauth(a, domain)).toBe('ok'); // legacy: connected without a shop id
       expect((await row(a)).shopifyShopId).toBeNull();
-      await addCustomer(a, 'c-1');
-      await addCustomer(a, 'c-2');
+      await addCustomer(a, '1001');
+      await addCustomer(a, '1002');
 
       await deliverWithId(`wh-${randomUUID()}`, 'customers/redact', {
         shop_id: shopId,
         shop_domain: domain,
-        customer: { id: 'c-1' },
+        customer: { id: '1001' },
       });
       expect((await row(a)).shopifyShopId).toBe(shopId);
       await deliverWithId(`wh-${randomUUID()}`, 'customers/redact', {
         shop_id: shopId,
         shop_domain: alias,
-        customer: { id: 'c-2' },
+        customer: { id: '1002' },
       });
       expect(await customerCount(a)).toBe(0);
     });
@@ -586,7 +594,7 @@ describe('Shopify store ownership (real DB)', { timeout: 60_000 }, () => {
       const a = await workspace();
       const [domain, shopId] = [newShop(), newShopId()];
       expect(await service.connectStore(a, 'shopify', creds(domain), shopId)).toBe('ok');
-      await addCustomer(a, 'c-1');
+      await addCustomer(a, '1001');
       const id = `wh-${randomUUID()}`;
       await deliverWithId(id, 'shop/redact', { shop_id: newShopId(), shop_domain: domain });
       expect(await customerCount(a)).toBe(1);
@@ -602,7 +610,7 @@ describe('Shopify store ownership (real DB)', { timeout: 60_000 }, () => {
       const [legacy, byId, other] = [await workspace(), await workspace(), await workspace()];
       const [domain, alias, shopId] = [newShop(), newShop(), newShopId()];
       expect(await oauth(legacy, domain)).toBe('ok');
-      await addCustomer(legacy, 'c-1');
+      await addCustomer(legacy, '1001');
       await service.disconnect(legacy, 'shopify');
       // `other`: historical row on the same domain but a different store id (disconnected, retained data).
       await service.connect(other, 'shopify');
@@ -610,15 +618,15 @@ describe('Shopify store ownership (real DB)', { timeout: 60_000 }, () => {
         .update(integrations)
         .set({ shopDomain: domain, shopifyShopId: newShopId(), status: 'disconnected' })
         .where(eq(integrations.id, (await row(other)).id));
-      await addCustomer(other, 'c-1');
+      await addCustomer(other, '1001');
       expect(await service.connectStore(byId, 'shopify', creds(alias), shopId)).toBe('ok');
-      await addCustomer(byId, 'c-1');
+      await addCustomer(byId, '1001');
 
       const id = `wh-${randomUUID()}`;
       await deliverWithId(id, 'customers/redact', {
         shop_id: shopId,
         shop_domain: domain,
-        customer: { id: 'c-1' },
+        customer: { id: '1001' },
       });
       expect(await customerCount(legacy)).toBe(0);
       expect(await customerCount(byId)).toBe(0);
@@ -634,12 +642,12 @@ describe('Shopify store ownership (real DB)', { timeout: 60_000 }, () => {
       const a = await workspace();
       const [domain, alias, shopId] = [newShop(), newShop(), newShopId()];
       expect(await oauth(a, domain)).toBe('ok'); // legacy row, no shop id
-      await addCustomer(a, 'c-1');
+      await addCustomer(a, '1001');
       const id = `wh-${randomUUID()}`;
       await deliverWithId(id, 'customers/redact', {
         shop_id: shopId,
         shop_domain: alias,
-        customer: { id: 'c-1' },
+        customer: { id: '1001' },
       });
       expect(await auditRow(id)).toMatchObject({
         status: 'exception',
@@ -674,6 +682,7 @@ describe('Shopify store ownership (real DB)', { timeout: 60_000 }, () => {
           shop_id: shopId,
           shop_domain: domain,
           customer: { id: 7 },
+          data_request: { id: 1 },
         }),
       ).rejects.toBeInstanceOf(ConflictError);
       spy.mockRestore();

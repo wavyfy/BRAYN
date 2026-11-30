@@ -327,7 +327,12 @@ export class IntegrationService {
               lastSyncError: sql`case when ${reconnecting} then null else ${integrations.lastSyncError} end`,
               ...stored,
               ...(shopDomain ? { shopDomain } : {}),
-              ...(shopId ? { shopifyShopId: shopId } : {}),
+              // A stored shop id belongs to the stored store: without a verified id it survives only on the same domain.
+              ...(shopId
+                ? { shopifyShopId: shopId }
+                : shopDomain
+                  ? { shopifyShopId: sql`case when lower(${integrations.shopDomain}) = ${shopDomain} then ${integrations.shopifyShopId} end` }
+                  : {}),
               ...(alias
                 ? { shopDomainAliases: sql`array(select distinct unnest(${integrations.shopDomainAliases} || array[${alias}]::text[]))` }
                 : {}),
@@ -391,8 +396,10 @@ export class IntegrationService {
    * the old credential behind (doc18 Secrets/Security Operations: credential
    * revocation). Reconnecting goes through connect()/setCredentials() again,
    * which always writes a fresh value, so this never blocks reconnection.
+   * With `expectedShopId` the write is a compare-and-set: it changes nothing (returns undefined) unless the row still
+   * has that Shopify shop id.
    */
-  async disconnect(workspaceId: string, provider: IntegrationProvider) {
+  async disconnect(workspaceId: string, provider: IntegrationProvider, expectedShopId?: string) {
     const existing = await this.findByProvider(workspaceId, provider);
     if (!existing) {
       throw new NotFoundError('This workspace has no connection for that provider.');
@@ -401,7 +408,7 @@ export class IntegrationService {
     const [updated] = await this.database.client
       .update(integrations)
       .set({ status: 'disconnected', lastSyncError: null, credentials: null })
-      .where(eq(integrations.id, existing.id))
+      .where(expectedShopId ? and(eq(integrations.id, existing.id), eq(integrations.shopifyShopId, expectedShopId)) : eq(integrations.id, existing.id))
       .returning(integrationPublicColumns);
 
     return updated;
@@ -1029,10 +1036,20 @@ export class IntegrationService {
       throw new ConflictError(STORE_OWNED_ELSEWHERE_MESSAGE);
     }
 
+    // A connection with a stored Shopify shop id only accepts credentials verified for that shop id. The provider call
+    // happens here, outside any lock or transaction; the write then requires the stored id to be unchanged.
+    let storedShopId: string | null | undefined;
+    if (provider === 'shopify') {
+      storedShopId = (await this.findByProvider(workspaceId, provider))?.shopifyShopId ?? null;
+      if (storedShopId && (await adapter.fetchShopIdentity?.(credentials))?.shopId !== storedShopId) {
+        throw new ConflictError('These credentials are not for the Shopify store of this connection.');
+      }
+    }
+
     const toStore = adapter.mergeReconnectCredentials
       ? adapter.mergeReconnectCredentials(await this.getCredentials(workspaceId, provider), credentials)
       : credentials;
-    await this.setCredentials(workspaceId, provider, toStore);
+    await this.setCredentials(workspaceId, provider, toStore, storedShopId);
   }
 
   /**
@@ -1099,6 +1116,7 @@ export class IntegrationService {
     workspaceId: string,
     provider: IntegrationProvider,
     credentials: Record<string, string>,
+    expectedShopId?: string | null,
   ): Promise<void> {
     const existing = await this.findByProvider(workspaceId, provider);
     if (!existing) {
@@ -1111,11 +1129,23 @@ export class IntegrationService {
     // a Shopify app-level compliance webhook can resolve this row by shop —
     // see findAllByShopDomain(). Only ever set from what the credential payload
     // itself carries, never guessed. Lowercased: the store-ownership index compares lower(shop_domain).
+    // `undefined` = unconditional; otherwise the row must still carry exactly this shop id (`null` = none).
+    const unchangedShopId =
+      expectedShopId === undefined
+        ? undefined
+        : expectedShopId === null
+          ? isNull(integrations.shopifyShopId)
+          : eq(integrations.shopifyShopId, expectedShopId);
     try {
-      await this.database.client
+      const update = this.database.client
         .update(integrations)
         .set({ ...stored, ...(credentials.shopDomain ? { shopDomain: credentials.shopDomain.toLowerCase() } : {}) })
-        .where(eq(integrations.id, existing.id));
+        .where(and(eq(integrations.id, existing.id), unchangedShopId));
+      if (!unchangedShopId) {
+        await update;
+      } else if ((await update.returning({ id: integrations.id })).length === 0) {
+        throw new ConflictError('This connection changed while its credentials were being verified. Try again.');
+      }
     } catch (error) {
       rethrowLiveShopConflict(error);
     }

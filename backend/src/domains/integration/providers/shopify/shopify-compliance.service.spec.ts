@@ -35,7 +35,7 @@ function makeDatabase(opts: { claimed?: boolean; existingStatus?: string } = {})
   const claimed = opts.claimed ?? true;
   const values = vi.fn((rows: unknown) => ({
     rows,
-    onConflictDoUpdate: () => ({ returning: async () => (claimed ? [{ attempt: 1 }] : []) }),
+    onConflictDoNothing: () => ({ returning: async () => (claimed ? [{ attempt: 1 }] : []) }),
     then: (resolve: (value: unknown) => unknown) => resolve(undefined),
   }));
   const insert = vi.fn(() => ({ values }));
@@ -59,7 +59,7 @@ describe('ShopifyComplianceService', () => {
     const integrationService = { resolveShopHolders: vi.fn() } as unknown as IntegrationService;
     const service = new ShopifyComplianceService(makeConfig(), database, integrationService, makeLogger());
 
-    const rawBody = JSON.stringify({ shop_domain: 'wavyfyy.myshopify.com' });
+    const rawBody = JSON.stringify({ shop_id: 954889, shop_domain: 'wavyfyy.myshopify.com' });
 
     await expect(service.handle('shop/redact', rawBody, { 'x-shopify-hmac-sha256': 'not-the-right-signature' })).rejects.toMatchObject({
       code: 'UNAUTHENTICATED',
@@ -71,7 +71,7 @@ describe('ShopifyComplianceService', () => {
     const integrationService = { resolveShopHolders: vi.fn() } as unknown as IntegrationService;
     const service = new ShopifyComplianceService(makeConfig(null), database, integrationService, makeLogger());
 
-    const rawBody = JSON.stringify({ shop_domain: 'wavyfyy.myshopify.com' });
+    const rawBody = JSON.stringify({ shop_id: 954889, shop_domain: 'wavyfyy.myshopify.com' });
 
     await expect(service.handle('shop/redact', rawBody, { 'x-shopify-hmac-sha256': sign(rawBody) })).rejects.toMatchObject({
       code: 'PROVIDER_ERROR',
@@ -87,14 +87,15 @@ describe('ShopifyComplianceService', () => {
       const service = new ShopifyComplianceService(makeConfig(), database, integrationService, makeLogger());
 
       const rawBody = JSON.stringify({
-        shop_domain: 'wavyfyy.myshopify.com',
+        shop_id: 954889, shop_domain: 'wavyfyy.myshopify.com',
         customer: { id: 191167, email: 'jane@example.com' },
         orders_requested: [1, 2, 3],
+        data_request: { id: 9999 },
       });
 
       await service.handle('customers/data_request', rawBody, { 'x-shopify-hmac-sha256': sign(rawBody) });
 
-      expect(integrationService.resolveShopHolders).toHaveBeenCalledWith('wavyfyy.myshopify.com', undefined);
+      expect(integrationService.resolveShopHolders).toHaveBeenCalledWith('wavyfyy.myshopify.com', '954889');
       expect(insert).toHaveBeenCalledWith(customerDataRequests);
       expect(values).toHaveBeenCalledWith([
         {
@@ -120,7 +121,7 @@ describe('ShopifyComplianceService', () => {
       } as unknown as IntegrationService;
       const service = new ShopifyComplianceService(makeConfig(), database, integrationService, makeLogger());
 
-      const rawBody = JSON.stringify({ shop_domain: 'wavyfyy.myshopify.com', customer: { id: 7 } });
+      const rawBody = JSON.stringify({ shop_id: 954889, shop_domain: 'wavyfyy.myshopify.com', customer: { id: 7 }, data_request: { id: 1 } });
       await service.handle('customers/data_request', rawBody, { 'x-shopify-hmac-sha256': sign(rawBody) });
 
       expect(values).toHaveBeenCalledWith([
@@ -135,7 +136,7 @@ describe('ShopifyComplianceService', () => {
         recordShopifyShopId: vi.fn(async () => 'ok') } as unknown as IntegrationService;
       const service = new ShopifyComplianceService(makeConfig(), database, integrationService, makeLogger());
 
-      const rawBody = JSON.stringify({ shop_domain: 'unknown.myshopify.com', customer: { id: 1 } });
+      const rawBody = JSON.stringify({ shop_id: 954889, shop_domain: 'unknown.myshopify.com', customer: { id: 1 }, data_request: { id: 1 } });
 
       await expect(service.handle('customers/data_request', rawBody, { 'x-shopify-hmac-sha256': sign(rawBody) })).resolves.toBeUndefined();
 
@@ -150,7 +151,7 @@ describe('ShopifyComplianceService', () => {
       const logger = makeLogger();
       const service = new ShopifyComplianceService(makeConfig(), database, integrationService, logger);
 
-      const rawBody = JSON.stringify({ shop_domain: 'wavyfyy.myshopify.com', customer: { id: 191167, email: 'jane@example.com' } });
+      const rawBody = JSON.stringify({ shop_id: 954889, shop_domain: 'wavyfyy.myshopify.com', customer: { id: 191167, email: 'jane@example.com' }, data_request: { id: 1 } });
       await service.handle('customers/data_request', rawBody, { 'x-shopify-hmac-sha256': sign(rawBody) });
 
       expect(logger.event).toHaveBeenCalledWith('log', expect.any(String), 'ShopifyComplianceService', {
@@ -174,7 +175,7 @@ describe('ShopifyComplianceService', () => {
       } as unknown as IntegrationService;
       const service = new ShopifyComplianceService(makeConfig(), database, integrationService, makeLogger());
 
-      const rawBody = JSON.stringify({ shop_domain: 'wavyfyy.myshopify.com', customer: { id: 191167, email: 'jane@example.com' } });
+      const rawBody = JSON.stringify({ shop_id: 954889, shop_domain: 'wavyfyy.myshopify.com', customer: { id: 191167, email: 'jane@example.com' } });
       await service.handle('customers/redact', rawBody, { 'x-shopify-hmac-sha256': sign(rawBody) });
 
       expect(integrationService.purgeCommerceCustomer).toHaveBeenCalledWith('ws_1', 'int_1', '191167', []);
@@ -189,14 +190,14 @@ describe('ShopifyComplianceService', () => {
       } as unknown as IntegrationService;
       const service = new ShopifyComplianceService(makeConfig(), database, integrationService, makeLogger());
 
-      const rawBody = JSON.stringify({ shop_domain: 'unknown.myshopify.com', customer: { id: 1 } });
+      const rawBody = JSON.stringify({ shop_id: 954889, shop_domain: 'unknown.myshopify.com', customer: { id: 1 } });
       await expect(service.handle('customers/redact', rawBody, { 'x-shopify-hmac-sha256': sign(rawBody) })).resolves.toBeUndefined();
 
       expect(integrationService.purgeCommerceCustomer).not.toHaveBeenCalled();
     });
 
     it('does nothing when the payload has no customer id', async () => {
-      const { database } = makeDatabase();
+      const { database, set } = makeDatabase();
       const integration = { id: 'int_1', workspaceId: 'ws_1' };
       const integrationService = {
         resolveShopHolders: vi.fn(async () => ({ holders: [integration], conflicts: [] })),
@@ -205,10 +206,11 @@ describe('ShopifyComplianceService', () => {
       } as unknown as IntegrationService;
       const service = new ShopifyComplianceService(makeConfig(), database, integrationService, makeLogger());
 
-      const rawBody = JSON.stringify({ shop_domain: 'wavyfyy.myshopify.com' });
+      const rawBody = JSON.stringify({ shop_id: 954889, shop_domain: 'wavyfyy.myshopify.com', customer: { email: 'jane@example.com' } });
       await service.handle('customers/redact', rawBody, { 'x-shopify-hmac-sha256': sign(rawBody) });
 
       expect(integrationService.purgeCommerceCustomer).not.toHaveBeenCalled();
+      expect(set).toHaveBeenCalledWith(expect.objectContaining({ status: 'exception', exceptionReason: 'customer_unresolved' }));
     });
   });
 
@@ -223,7 +225,7 @@ describe('ShopifyComplianceService', () => {
       } as unknown as IntegrationService;
       const service = new ShopifyComplianceService(makeConfig(), database, integrationService, makeLogger());
 
-      const rawBody = JSON.stringify({ shop_domain: 'wavyfyy.myshopify.com' });
+      const rawBody = JSON.stringify({ shop_id: 954889, shop_domain: 'wavyfyy.myshopify.com' });
       await service.handle('shop/redact', rawBody, { 'x-shopify-hmac-sha256': sign(rawBody) });
 
       expect(integrationService.eraseIntegrationForShopRedact).toHaveBeenCalledWith('int_1');
@@ -241,7 +243,7 @@ describe('ShopifyComplianceService', () => {
       } as unknown as IntegrationService;
       const service = new ShopifyComplianceService(makeConfig(), database, integrationService, makeLogger());
 
-      const rawBody = JSON.stringify({ shop_domain: 'wavyfyy.myshopify.com' });
+      const rawBody = JSON.stringify({ shop_id: 954889, shop_domain: 'wavyfyy.myshopify.com' });
       await service.handle('shop/redact', rawBody, { 'x-shopify-hmac-sha256': sign(rawBody) });
 
       expect(integrationService.eraseIntegrationForShopRedact).toHaveBeenNthCalledWith(1, 'int_old');
@@ -257,7 +259,7 @@ describe('ShopifyComplianceService', () => {
       } as unknown as IntegrationService;
       const service = new ShopifyComplianceService(makeConfig(), database, integrationService, makeLogger());
 
-      const rawBody = JSON.stringify({ shop_domain: 'unknown.myshopify.com' });
+      const rawBody = JSON.stringify({ shop_id: 954889, shop_domain: 'unknown.myshopify.com' });
       await expect(service.handle('shop/redact', rawBody, { 'x-shopify-hmac-sha256': sign(rawBody) })).resolves.toBeUndefined();
 
       expect(integrationService.eraseIntegrationForShopRedact).not.toHaveBeenCalled();
@@ -282,7 +284,7 @@ describe('ShopifyComplianceService', () => {
       const integrationService = shopKnown();
       const service = new ShopifyComplianceService(makeConfig(), database, integrationService, makeLogger());
 
-      await expect(deliver(service, 'shop/redact', { shop_domain: 'wavyfyy.myshopify.com' })).resolves.toBeUndefined();
+      await expect(deliver(service, 'shop/redact', { shop_id: 954889, shop_domain: 'wavyfyy.myshopify.com' })).resolves.toBeUndefined();
       expect(integrationService.eraseIntegrationForShopRedact).not.toHaveBeenCalled();
     });
 
@@ -291,7 +293,7 @@ describe('ShopifyComplianceService', () => {
       const integrationService = shopKnown();
       const service = new ShopifyComplianceService(makeConfig(), database, integrationService, makeLogger());
 
-      await expect(deliver(service, 'shop/redact', { shop_domain: 'wavyfyy.myshopify.com' })).rejects.toBeInstanceOf(ConflictError);
+      await expect(deliver(service, 'shop/redact', { shop_id: 954889, shop_domain: 'wavyfyy.myshopify.com' })).rejects.toBeInstanceOf(ConflictError);
       expect(integrationService.eraseIntegrationForShopRedact).not.toHaveBeenCalled();
     });
 
@@ -303,7 +305,7 @@ describe('ShopifyComplianceService', () => {
       );
       const service = new ShopifyComplianceService(makeConfig(), database, integrationService, makeLogger());
 
-      await expect(deliver(service, 'shop/redact', { shop_domain: 'wavyfyy.myshopify.com' })).rejects.toThrow('deadlock');
+      await expect(deliver(service, 'shop/redact', { shop_id: 954889, shop_domain: 'wavyfyy.myshopify.com' })).rejects.toThrow('deadlock');
       expect(set).toHaveBeenCalledWith({ status: 'failed', error: '40P01' });
     });
 
@@ -312,7 +314,7 @@ describe('ShopifyComplianceService', () => {
       const integrationService = shopKnown();
       const service = new ShopifyComplianceService(makeConfig(), database, integrationService, makeLogger());
 
-      await deliver(service, 'customers/redact', { shop_domain: 'wavyfyy.myshopify.com', orders_to_redact: [299938, 280263] });
+      await deliver(service, 'customers/redact', { shop_id: 954889, shop_domain: 'wavyfyy.myshopify.com', customer: { email: 'jane@example.com' }, orders_to_redact: [299938, 280263] });
       expect(integrationService.purgeCommerceCustomer).toHaveBeenCalledWith('ws_1', 'int_1', undefined, ['299938', '280263']);
     });
   });

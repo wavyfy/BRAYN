@@ -1959,6 +1959,18 @@ export function verifyShopifyHmac(rawBody: string, headers: Record<string, strin
   return timingSafeEqual(computedBuffer, signatureBuffer);
 }
 
+/** A parsed webhook body or field that is a JSON object (not null, not an array). */
+export function isJsonObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** A Shopify numeric id (a positive safe integer, as a number or a string of digits) as a canonical decimal string. */
+export function shopifyNumericId(value: unknown): string | undefined {
+  if (typeof value !== 'number' && !(typeof value === 'string' && /^\d+$/.test(value))) return undefined;
+  const id = Number(value);
+  return Number.isSafeInteger(id) && id > 0 ? String(id) : undefined;
+}
+
 /** Recognized webhook topics → the commerce resource they normalize to (doc 21 — "process only relevant events"). */
 const SHOPIFY_WEBHOOK_TOPICS: Record<string, 'customer' | 'product' | 'order' | 'fulfillment' | 'refund' | 'collection'> = {
   'customers/create': 'customer',
