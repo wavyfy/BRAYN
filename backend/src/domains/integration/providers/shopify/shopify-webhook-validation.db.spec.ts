@@ -112,6 +112,65 @@ describe('Shopify webhook validation (real DB)', { timeout: 60_000 }, () => {
   const audit = async (webhookId: string) =>
     (await db.client.select().from(shopifyComplianceWebhooks).where(eq(shopifyComplianceWebhooks.webhookId, webhookId)))[0]!;
 
+  /** Shopify's documented app/uninstalled sample (a Shop resource), with only the id replaced. */
+  const documentedShop = (id: number) => ({
+    id,
+    name: 'Super Toys',
+    email: 'super@supertoys.com',
+    domain: null,
+    province: 'Tennessee',
+    country: 'US',
+    address1: '190 MacLaren Street',
+    zip: '37178',
+    city: 'Houston',
+    source: null,
+    phone: '3213213210',
+    latitude: null,
+    longitude: null,
+    primary_locale: 'en',
+    address2: null,
+    created_at: null,
+    updated_at: null,
+    country_code: 'US',
+    country_name: 'United States',
+    currency: 'USD',
+    customer_email: 'super@supertoys.com',
+    timezone: '(GMT-05:00) Eastern Time (US & Canada)',
+    iana_timezone: null,
+    shop_owner: 'John Smith',
+    money_format: '${{amount}}',
+    money_with_currency_format: '${{amount}} USD',
+    weight_unit: 'kg',
+    province_code: 'TN',
+    taxes_included: null,
+    auto_configure_tax_inclusivity: null,
+    tax_shipping: null,
+    county_taxes: null,
+    plan_display_name: 'Shopify Plus',
+    plan_name: 'enterprise',
+    has_discounts: false,
+    has_gift_cards: true,
+    myshopify_domain: null,
+    google_apps_domain: null,
+    google_apps_login_enabled: null,
+    money_in_emails_format: '${{amount}}',
+    money_with_currency_in_emails_format: '${{amount}} USD',
+    eligible_for_payments: true,
+    requires_extra_payments_agreement: false,
+    password_enabled: null,
+    has_storefront: true,
+    finances: true,
+    primary_location_id: 655441491,
+    checkout_api_supported: true,
+    multi_location_enabled: true,
+    setup_required: false,
+    pre_launch_enabled: false,
+    enabled_presentment_currencies: ['USD'],
+    marketing_sms_consent_enabled_at_checkout: false,
+    marketing_email_consent_enabled_at_checkout: true,
+    transactional_sms_disabled: false,
+  });
+
   /** The three documented compliance body shapes. */
   const samples = (shopId: number, domain: string) => ({
     'shop/redact': { shop_id: shopId, shop_domain: domain },
@@ -422,5 +481,102 @@ describe('Shopify webhook validation (real DB)', { timeout: 60_000 }, () => {
     await db.client.update(integrations).set({ shopDomain: null }).where(eq(integrations.id, a.integrationId));
     expect(await service.connectStore(a.workspaceId, 'shopify', creds(third))).toBe('ok');
     expect((await row(a.workspaceId)).shopifyShopId).toBeNull();
+  });
+
+  it('uninstall accepts the full documented shop body, including its null fields', async () => {
+    const shopId = newId();
+    const [a, bystander] = [await store(shopId), await store(newId())];
+
+    await expect(sendUninstall(JSON.stringify(documentedShop(shopId)), a.domain)).resolves.toEqual({ disconnected: 1 });
+    expect(await row(a.workspaceId)).toMatchObject({ status: 'disconnected', credentials: null });
+    expect(await data(a.workspaceId)).toEqual(intact);
+    expect((await row(bystander.workspaceId)).status).toBe('connected');
+  });
+
+  it('uninstall without a shop domain header is refused and changes nothing', async () => {
+    const shopId = newId();
+    const a = await store(shopId);
+    const body = JSON.stringify(documentedShop(shopId));
+    const lookup = vi.spyOn(service, 'resolveShopHolders');
+
+    await expect(
+      uninstall.handle(body, { 'x-shopify-topic': 'app/uninstalled', 'x-shopify-hmac-sha256': sign(body) }),
+    ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    expect(lookup).not.toHaveBeenCalled();
+    expect(await row(a.workspaceId)).toMatchObject({ status: 'connected', credentials: expect.any(String) });
+  });
+
+  it('compliance accepts null contact fields, additional fields and an absent orders_requested', async () => {
+    const shopId = newId();
+    const a = await store(shopId);
+    const customer = { id: 191167, email: null, phone: null, additional_customer_field: null };
+    const base = { shop_id: shopId, shop_domain: a.domain, additional_field: { nested: [null] } };
+
+    const requestId = `wh-${randomUUID()}`;
+    await send('customers/data_request', { ...base, customer, data_request: { id: 9999, additional_request_field: 'x' } }, requestId);
+    expect(await audit(requestId)).toMatchObject({ status: 'processed', outcome: 'recorded', exceptionReason: null });
+    const requests = await db.client.select().from(customerDataRequests).where(eq(customerDataRequests.workspaceId, a.workspaceId));
+    expect(requests).toEqual([
+      expect.objectContaining({ shopifyCustomerId: '191167', customerEmail: null, ordersRequested: null }),
+    ]);
+    expect(await data(a.workspaceId)).toEqual(intact);
+
+    const redactId = `wh-${randomUUID()}`;
+    await send('customers/redact', { ...base, customer, orders_to_redact: [501] }, redactId);
+    expect(await audit(redactId)).toMatchObject({ status: 'processed', outcome: 'erased', exceptionReason: null });
+    expect(await data(a.workspaceId)).toEqual({ customers: 0, orders: ['502'] });
+
+    const shopRedactId = `wh-${randomUUID()}`;
+    await send('shop/redact', base, shopRedactId);
+    expect(await audit(shopRedactId)).toMatchObject({ status: 'processed', outcome: 'erased', exceptionReason: null });
+    expect(await data(a.workspaceId)).toEqual({ customers: 0, orders: [] });
+  });
+
+  // Shopify's samples show an integer shop_id; a digit string is accepted by BRAYN's own id rule.
+  it('compliance accepts a digit-string shop_id and matches only that store', async () => {
+    const shopId = newId();
+    const [a, bystander] = [await store(shopId), await store(newId())];
+    const docs = samples(shopId, a.domain);
+
+    for (const [topic, payload] of Object.entries(docs).reverse()) {
+      const id = `wh-${randomUUID()}`;
+      await send(topic, { ...payload, shop_id: String(shopId) }, id);
+      expect(await audit(id), topic).toMatchObject({ status: 'processed', exceptionReason: null, shopId: String(shopId), matchedIntegrations: 1 });
+    }
+    expect(await data(a.workspaceId)).toEqual({ customers: 0, orders: [] });
+    expect(await data(bystander.workspaceId)).toEqual(intact);
+  });
+
+  it('compliance acknowledges an unknown or missing topic without storing or changing anything', async () => {
+    const shopId = newId();
+    const a = await store(shopId);
+    const lookup = vi.spyOn(service, 'resolveShopHolders');
+
+    for (const topic of ['customers/unknown', 'orders/create', '']) {
+      const id = `wh-${randomUUID()}`;
+      await expect(send(topic, samples(shopId, a.domain)['shop/redact'], id), topic).resolves.toBeUndefined();
+      expect(await audit(id), topic).toBeUndefined();
+    }
+    expect(lookup).not.toHaveBeenCalled();
+    expect(await data(a.workspaceId)).toEqual(intact);
+    expect((await row(a.workspaceId)).status).toBe('connected');
+  });
+
+  it('compliance processes and audits each delivery that has no delivery id', async () => {
+    const shopId = newId();
+    const a = await store(shopId);
+    const body = JSON.stringify(samples(shopId, a.domain)['customers/redact']);
+    const deliver = () => compliance.handle('customers/redact', body, { 'x-shopify-hmac-sha256': sign(body) });
+
+    await expect(deliver()).resolves.toBeUndefined();
+    await expect(deliver()).resolves.toBeUndefined();
+
+    const records = await db.client.select().from(shopifyComplianceWebhooks).where(eq(shopifyComplianceWebhooks.shopDomain, a.domain));
+    expect(records).toHaveLength(2);
+    expect(new Set(records.map((r) => r.webhookId)).size).toBe(2);
+    for (const record of records) {
+      expect(record).toMatchObject({ webhookId: expect.stringMatching(/^missing:/), status: 'processed', attempts: 1, payload: null });
+    }
+    expect(await data(a.workspaceId)).toEqual({ customers: 0, orders: ['502'] });
   });
 });
