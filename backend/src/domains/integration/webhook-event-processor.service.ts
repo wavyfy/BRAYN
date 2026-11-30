@@ -1,7 +1,7 @@
 import { IntegrationService } from './integration.service';
 import { Injectable, type OnModuleDestroy } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
-import { and, asc, eq, inArray, lt, lte, or, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, lt, lte, or, sql, type SQL } from 'drizzle-orm';
 import type { PgUpdateSetSource } from 'drizzle-orm/pg-core';
 import { DatabaseService } from '../../database/database.service';
 import { integrations } from '../../database/schema/integrations';
@@ -20,6 +20,7 @@ import { isWebhookResourceEvent, type WebhookResourceEvent } from './provider-ad
 import type { IntegrationProvider } from './dto/connect-integration.schema';
 import { upsertGuestCustomers } from './guest-customers';
 import { CheckoutSessionService } from './checkout-session.service';
+import { LockBusyError } from '../../database/lock-wait';
 
 /** Claims (processing attempts) before a delivery is dead-lettered. */
 export const WEBHOOK_MAX_ATTEMPTS = 5;
@@ -27,6 +28,10 @@ export const WEBHOOK_MAX_ATTEMPTS = 5;
 export const WEBHOOK_LEASE_MS = 2 * 60_000;
 /** Backoff before attempt n+1 is `RETRY_BASE_DELAY_MS * 2^(n-1)`: 30s, 1m, 2m, 4m. */
 const RETRY_BASE_DELAY_MS = 30_000;
+/** A delivery blocked by an erasure lock waits this long before it is due again. */
+export const WEBHOOK_LOCK_BUSY_DELAY_MS = 60_000;
+/** Lock contention keeps the retry budget only while the delivery is younger than this (from `received_at`). */
+export const WEBHOOK_LOCK_BUSY_WINDOW_MS = 24 * 60 * 60_000;
 /** In-process retries within one attempt, for sub-second transient blips (the existing `withRetry` convention). */
 const IN_ATTEMPT_RETRIES = 3;
 const POLL_INTERVAL_MS = 30_000;
@@ -108,6 +113,9 @@ export interface ClaimedWebhookEvent {
  * goes back to `pending` with exponential backoff; after
  * WEBHOOK_MAX_ATTEMPTS it moves to `dead_letter` (replayable via
  * WebhookIngestService.replay) — never retried forever, never dropped.
+ *
+ * A busy erasure lock is not the delivery's fault: it goes back to `pending`, delayed, without using an attempt, for
+ * up to 24 hours after it arrived; after that it is dead-lettered.
  *
  * Business-event semantics are not decided here: an order delivery is
  * applied with `emitDomainEvents`, and OrderService (the commerce domain)
@@ -254,8 +262,14 @@ export class WebhookEventProcessorService implements OnModuleDestroy {
     try {
       await withRetry(() => this.applyResource(claimed.workspaceId, claimed.integrationId, claimed.provider, payload), {
         maxAttempts: IN_ATTEMPT_RETRIES,
+        // A busy lock already cost a full bounded wait: reschedule instead of holding up the rest of the batch.
+        shouldRetry: (error) => !(error instanceof LockBusyError),
       });
     } catch (error) {
+      if (error instanceof LockBusyError) {
+        await this.deferForBusyLock(claimed, error.lock);
+        return;
+      }
       await this.fail(claimed, error instanceof Error ? error.message : 'Unknown error');
       return;
     }
@@ -269,6 +283,35 @@ export class WebhookEventProcessorService implements OnModuleDestroy {
     if (!completed) {
       this.logger.event('warn', 'Webhook processed by a worker whose claim had already been taken over; outcome not recorded', 'WebhookEventProcessorService', this.logContext(claimed));
     }
+  }
+
+  /**
+   * One claim-fenced statement puts the delivery back and returns the attempt this claim took, so a crash either
+   * leaves that done or leaves the lease to expire (which then uses the attempt). The 24-hour check is in the same
+   * statement, against the database clock and `received_at`, which nothing updates.
+   */
+  private async deferForBusyLock(claimed: ClaimedWebhookEvent, lock: string): Promise<void> {
+    const t = integrationWebhookEvents;
+    const deferred = await this.finish(
+      claimed,
+      {
+        status: 'pending',
+        retryCount: sql`${t.retryCount} - 1`,
+        error: 'Waiting for an erasure lock; rescheduled without using a retry.',
+        nextAttemptAt: sql`now() + ${WEBHOOK_LOCK_BUSY_DELAY_MS} * interval '1 millisecond'`,
+      },
+      sql`${t.receivedAt} > now() - ${WEBHOOK_LOCK_BUSY_WINDOW_MS} * interval '1 millisecond'`,
+    );
+    if (deferred) {
+      this.logger.event('warn', 'Webhook deferred: erasure lock busy', 'WebhookEventProcessorService', { ...this.logContext(claimed), lock });
+      return;
+    }
+    // Past the window (or the claim was lost, in which case this fenced write changes nothing either).
+    const recorded = await this.finish(claimed, {
+      status: 'dead_letter',
+      error: 'An erasure lock was still busy 24 hours after this delivery arrived. It can be replayed.',
+    });
+    this.logger.event('error', 'Webhook lock-busy window ended', 'WebhookEventProcessorService', { ...this.logContext(claimed), lock, outcomeRecorded: recorded });
   }
 
   /** Reschedules with backoff, or dead-letters once attempts are exhausted (or immediately for a permanent failure). */
@@ -296,12 +339,13 @@ export class WebhookEventProcessorService implements OnModuleDestroy {
   private async finish(
     claimed: Pick<ClaimedWebhookEvent, 'id' | 'claimToken'>,
     set: PgUpdateSetSource<typeof integrationWebhookEvents>,
+    onlyIf?: SQL,
   ): Promise<boolean> {
     const t = integrationWebhookEvents;
     const rows = await this.database.client
       .update(t)
       .set({ ...set, claimToken: null, lockedUntil: null })
-      .where(and(eq(t.id, claimed.id), eq(t.status, 'processing'), eq(t.claimToken, claimed.claimToken)))
+      .where(and(eq(t.id, claimed.id), eq(t.status, 'processing'), eq(t.claimToken, claimed.claimToken), onlyIf))
       .returning({ id: t.id });
     return rows.length > 0;
   }

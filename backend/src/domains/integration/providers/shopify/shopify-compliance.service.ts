@@ -14,6 +14,7 @@ import { isJsonObject, shopifyNumericId, verifyShopifyHmac } from './shopify.ada
 import { complianceOpenIssueCounts } from './shopify-compliance-retention';
 import { decryptCredential, encryptCredential, InvalidEncryptionKeyError, parseEncryptionKey } from '../../../../common/crypto/credential-cipher';
 import type { Env } from '../../../../config/env.schema';
+import { LockBudget } from '../../../../database/lock-wait';
 
 export const SHOPIFY_COMPLIANCE_TOPICS = ['customers/data_request', 'customers/redact', 'shop/redact'] as const;
 export type ShopifyComplianceTopic = (typeof SHOPIFY_COMPLIANCE_TOPICS)[number];
@@ -241,8 +242,10 @@ export class ShopifyComplianceService {
       } else if (topic === 'customers/redact') {
         outcome = await this.redactCustomer(holders, body, shopDomain);
       } else if (topic === 'shop/redact') {
+        // One lock-wait budget for the whole delivery: Shopify gives it 5 seconds, however many stores hold the data.
+        const budget = new LockBudget(this.integrationService.erasureLockBudgetMs);
         for (const holder of holders) {
-          await this.integrationService.eraseIntegrationForShopRedact(holder.id);
+          await this.integrationService.eraseIntegrationForShopRedact(holder.id, budget);
         }
         this.logger.event('log', 'Shopify shop/redact processed', 'ShopifyComplianceService', { shopDomain, matchedIntegrations: holders.length });
         outcome = 'erased';
