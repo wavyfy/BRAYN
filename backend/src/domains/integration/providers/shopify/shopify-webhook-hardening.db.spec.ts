@@ -373,8 +373,12 @@ describe('Shopify business webhook hardening (real DB)', { timeout: 60_000 }, ()
         customerDelivery(other, { id: 27, email: 'o@x.com', updated_at: '2026-01-01T00:00:00Z' }),
       );
 
+      const shopId = 1_000_000_000 + Math.floor(Math.random() * 1e12);
+      await integrationService.recordShopifyShopId([a.integration.id], String(shopId));
+
       const compliance = moduleRef.get(ShopifyComplianceService);
       const body = JSON.stringify({
+        shop_id: shopId,
         shop_domain: alias,
         customer: { id: 27 },
         orders_to_redact: [],
@@ -386,7 +390,7 @@ describe('Shopify business webhook hardening (real DB)', { timeout: 60_000 }, ()
       expect(await customerRow(a.workspaceId, '27')).toBeUndefined();
       expect((await customerRow(o.workspaceId, '27'))?.email).toBe('o@x.com');
 
-      const uninstallBody = JSON.stringify({ myshopify_domain: alias });
+      const uninstallBody = JSON.stringify({ id: shopId, myshopify_domain: alias });
       await moduleRef.get(ShopifyUninstallService).handle(uninstallBody, {
         'x-shopify-topic': 'app/uninstalled',
         'x-shopify-shop-domain': alias,

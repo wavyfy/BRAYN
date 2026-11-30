@@ -160,6 +160,9 @@ export interface ProviderAdapter {
    */
   resolveWebhookSecret?(credentials: Record<string, string> | null): string | null;
 
+  /** The provider-verified stable store id behind these credentials (Shopify). Throws when it cannot be read. */
+  fetchShopIdentity?(credentials: Record<string, string>): Promise<{ shopId: string }>;
+
   /**
    * What to store when credentials are re-entered for an existing connection
    * (`IntegrationService.connectCredentials`, after `verifyConnection` passed):

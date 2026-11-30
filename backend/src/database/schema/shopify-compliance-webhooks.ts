@@ -33,7 +33,7 @@ export const shopifyComplianceWebhooks = pgTable(
     attempts: integer('attempts').notNull().default(1),
     /** Error category only (error name / Postgres code), never a message or payload value. */
     error: text('error'),
-    /** `unknown_shop` | `identity_conflict`, set with `status = 'exception'`. */
+    /** `unknown_shop` | `identity_conflict` | `shape_mismatch` | `customer_unresolved`, set with `status = 'exception'`. */
     exceptionReason: text('exception_reason'),
     payload: jsonb('payload'),
     resolvedAt: timestamp('resolved_at', { withTimezone: true }),

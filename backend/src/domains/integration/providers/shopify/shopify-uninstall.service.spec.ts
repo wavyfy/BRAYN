@@ -22,18 +22,18 @@ function signedHeaders(overrides: Record<string, string> = {}, body = BODY, secr
 
 function makeService(
   options: {
-    rows?: { workspaceId: string; status: string }[];
-    conflicts?: { workspaceId: string; status: string }[];
+    rows?: { workspaceId: string; status: string; shopifyShopId: string }[];
+    conflicts?: { workspaceId: string; status: string; shopifyShopId: string }[];
     clientSecret?: string | undefined;
   } = {},
 ) {
   const chain: Record<string, unknown> = {};
   chain.from = vi.fn(() => chain);
-  chain.where = vi.fn(async () => options.rows ?? [{ workspaceId: 'ws_1', status: 'connected' }]);
+  const rows = options.rows ?? [{ workspaceId: 'ws_1', status: 'connected', shopifyShopId: '1' }];
+  chain.where = vi.fn(async () => rows);
   const client = { select: vi.fn(() => chain) };
   const env: Partial<Env> = { SHOPIFY_APP_CLIENT_SECRET: 'clientSecret' in options ? options.clientSecret : CLIENT_SECRET };
   const config = { get: (key: keyof Env) => env[key] } as unknown as ConfigService<Env, true>;
-  const rows = options.rows ?? [{ workspaceId: 'ws_1', status: 'connected' }];
   const integrationService = {
     disconnect: vi.fn(async () => ({})),
     resolveShopHolders: vi.fn(async () => ({ holders: rows, conflicts: options.conflicts ?? [] })),
@@ -52,31 +52,32 @@ describe('ShopifyUninstallService', () => {
     const { service, integrationService } = makeService();
 
     await expect(service.handle(BODY, signedHeaders())).resolves.toEqual({ disconnected: 1 });
-    expect(integrationService.disconnect).toHaveBeenCalledWith('ws_1', 'shopify');
+    expect(integrationService.disconnect).toHaveBeenCalledWith('ws_1', 'shopify', '1');
   });
 
   it('disconnects every workspace connected to that shop (one app token per shop, now revoked for all)', async () => {
     const { service, integrationService } = makeService({
       rows: [
-        { workspaceId: 'ws_1', status: 'connected' },
-        { workspaceId: 'ws_2', status: 'error' },
+        { workspaceId: 'ws_1', status: 'connected', shopifyShopId: '1' },
+        { workspaceId: 'ws_2', status: 'error', shopifyShopId: '1' },
       ],
     });
 
     await expect(service.handle(BODY, signedHeaders())).resolves.toEqual({ disconnected: 2 });
-    expect(integrationService.disconnect).toHaveBeenCalledWith('ws_2', 'shopify');
+    expect(integrationService.disconnect).toHaveBeenCalledWith('ws_2', 'shopify', '1');
   });
 
   it('resolves by the payload shop id (stable across domain aliases) and never disconnects a same-domain different store', async () => {
-    const { service, integrationService } = makeService({ conflicts: [{ workspaceId: 'ws_other', status: 'connected' }] });
+    const { service, integrationService } = makeService({ conflicts: [{ workspaceId: 'ws_other', status: 'connected', shopifyShopId: '2' }] });
 
     await expect(service.handle(BODY, signedHeaders())).resolves.toEqual({ disconnected: 1 });
     expect(integrationService.resolveShopHolders).toHaveBeenCalledWith(SHOP, '1');
-    expect(integrationService.disconnect).not.toHaveBeenCalledWith('ws_other', 'shopify');
+    expect(integrationService.disconnect).toHaveBeenCalledTimes(1);
+    expect(integrationService.disconnect).toHaveBeenCalledWith('ws_1', 'shopify', '1');
   });
 
   it('is harmless when repeated: an already-disconnected integration is a successful no-op', async () => {
-    const { service, integrationService } = makeService({ rows: [{ workspaceId: 'ws_1', status: 'disconnected' }] });
+    const { service, integrationService } = makeService({ rows: [{ workspaceId: 'ws_1', status: 'disconnected', shopifyShopId: '1' }] });
 
     await expect(service.handle(BODY, signedHeaders())).resolves.toEqual({ disconnected: 0 });
     expect(integrationService.disconnect).not.toHaveBeenCalled();

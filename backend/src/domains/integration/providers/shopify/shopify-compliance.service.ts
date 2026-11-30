@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { and, eq, inArray, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, or, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { DatabaseService } from '../../../../database/database.service';
 import { customerDataRequests } from '../../../../database/schema/customer-data-requests';
@@ -9,7 +10,7 @@ import { shopifyComplianceWebhooks } from '../../../../database/schema/shopify-c
 import { ConflictError, NotFoundError, ProviderError, UnauthenticatedError, ValidationError } from '../../../../common/errors/app-error';
 import { StructuredLoggerService } from '../../../../common/logging/structured-logger.service';
 import { IntegrationService } from '../../integration.service';
-import { verifyShopifyHmac } from './shopify.adapter';
+import { isJsonObject, shopifyNumericId, verifyShopifyHmac } from './shopify.adapter';
 import { complianceOpenIssueCounts } from './shopify-compliance-retention';
 import { decryptCredential, encryptCredential, InvalidEncryptionKeyError, parseEncryptionKey } from '../../../../common/crypto/credential-cipher';
 import type { Env } from '../../../../config/env.schema';
@@ -31,12 +32,37 @@ interface ShopifyCompliancePayload {
   customer?: ShopifyComplianceCustomer;
   orders_requested?: number[];
   orders_to_redact?: Array<number | string>;
+  data_request?: { id?: number | string };
 }
 
-type Outcome = 'erased' | 'nothing_found' | 'recorded' | 'unknown_shop';
-type ExceptionReason = 'unknown_shop' | 'identity_conflict';
+type Outcome = 'erased' | 'nothing_found' | 'recorded' | 'unknown_shop' | 'shape_mismatch';
+type ExceptionReason = 'unknown_shop' | 'identity_conflict' | 'shape_mismatch' | 'customer_unresolved';
 type Holder = { id: string; workspaceId: string; shopifyShopId: string | null };
 type Claim = { webhookId: string; attempt: number };
+
+/**
+ * Each topic is processed only for a body with its documented shape. "Carrying" a key means it is present with any
+ * value. Throws for any other topic.
+ */
+function hasTopicShape(topic: ShopifyComplianceTopic, body: ShopifyCompliancePayload): boolean {
+  const carries = (...keys: string[]) => keys.some((key) => Object.hasOwn(body, key));
+  const validShop = shopifyNumericId(body.shop_id) !== undefined;
+  switch (topic) {
+    case 'shop/redact':
+      return validShop && !carries('customer', 'orders_to_redact', 'orders_requested', 'data_request');
+    case 'customers/redact':
+      return (
+        validShop &&
+        isJsonObject(body.customer) &&
+        (!carries('orders_to_redact') || Array.isArray(body.orders_to_redact)) &&
+        !carries('data_request', 'orders_requested')
+      );
+    case 'customers/data_request':
+      return validShop && isJsonObject(body.customer) && isJsonObject(body.data_request) && !carries('orders_to_redact');
+    default:
+      throw new ValidationError('Unsupported compliance topic.');
+  }
+}
 
 /**
  * Shopify's three mandatory, app-level compliance webhooks (Shopify
@@ -49,7 +75,8 @@ type Claim = { webhookId: string; attempt: number };
  * (`SHOPIFY_APP_CLIENT_SECRET`).
  *
  * Store resolution (`IntegrationService.resolveShopHolders`): by Shopify's numeric `shop_id` first, by domain only for
- * legacy rows without an id. A verified delivery teaches a legacy row its id. A shop BRAYN cannot resolve, or a domain
+ * legacy rows without an id. A body that does not fit its topic's shape is kept as an open `shape_mismatch` exception,
+ * with nothing looked up or erased. A verified delivery teaches a legacy row its id. A shop BRAYN cannot resolve, or a domain
  * that belongs to a different store id, is acknowledged (Shopify requires 2xx) but recorded as an open privacy
  * exception — never as processed — and alerts through the compliance monitor endpoint.
  *
@@ -91,13 +118,16 @@ export class ShopifyComplianceService {
     } catch {
       throw new ValidationError('Malformed compliance webhook payload.');
     }
+    if (!isJsonObject(body)) {
+      throw new ValidationError('Malformed compliance webhook payload.');
+    }
 
     if (!(SHOPIFY_COMPLIANCE_TOPICS as readonly string[]).includes(topic)) {
       this.logger.event('warn', 'Unrecognized Shopify compliance topic', 'ShopifyComplianceService', { topic });
       return;
     }
-    const shopDomain = body?.shop_domain;
-    if (!shopDomain) {
+    const shopDomain = body.shop_domain;
+    if (!shopDomain || typeof shopDomain !== 'string') {
       throw new ValidationError('Missing shop_domain in compliance webhook payload.');
     }
 
@@ -194,7 +224,13 @@ export class ShopifyComplianceService {
   private async run(claim: Claim, topic: ShopifyComplianceTopic, body: ShopifyCompliancePayload): Promise<void> {
     try {
       const shopDomain = String(body.shop_domain);
-      const shopId = body.shop_id === undefined || body.shop_id === null ? undefined : String(body.shop_id);
+      // Checked here so first delivery and operator replay share it, before any holder lookup, id learning or erasure.
+      if (!hasTopicShape(topic, body)) {
+        await this.complete(this.database.client, claim, 'shape_mismatch', 0, 'shape_mismatch');
+        this.logException(claim, topic, shopDomain, 'shape_mismatch', 0, 0);
+        return;
+      }
+      const shopId = shopifyNumericId(body.shop_id);
       const { holders, conflicts } = await this.integrationService.resolveShopHolders(shopDomain, shopId);
 
       let outcome: Outcome;
@@ -204,12 +240,14 @@ export class ShopifyComplianceService {
         outcome = 'unknown_shop';
       } else if (topic === 'customers/redact') {
         outcome = await this.redactCustomer(holders, body, shopDomain);
-      } else {
+      } else if (topic === 'shop/redact') {
         for (const holder of holders) {
           await this.integrationService.eraseIntegrationForShopRedact(holder.id);
         }
         this.logger.event('log', 'Shopify shop/redact processed', 'ShopifyComplianceService', { shopDomain, matchedIntegrations: holders.length });
         outcome = 'erased';
+      } else {
+        throw new ValidationError('Unsupported compliance topic.');
       }
 
       // Legacy rows matched by domain learn their stable id from this verified delivery; a clash is an identity conflict.
@@ -220,8 +258,11 @@ export class ShopifyComplianceService {
               shopId,
             )
           : 'ok';
-      const exception: ExceptionReason | null =
-        conflicts.length > 0 || learned === 'conflict' ? 'identity_conflict' : holders.length === 0 ? 'unknown_shop' : null;
+      // Stopgap: without a numeric customer id only the listed orders can be erased, so the request stays open.
+      const unresolvedCustomer = topic === 'customers/redact' && shopifyNumericId(body.customer?.id) === undefined;
+      let exception: ExceptionReason | null = unresolvedCustomer ? 'customer_unresolved' : null;
+      if (holders.length === 0) exception = 'unknown_shop';
+      if (conflicts.length > 0 || learned === 'conflict') exception = 'identity_conflict';
 
       const finish = async (client: NodePgDatabase) => {
         if (topic === 'customers/data_request') {
@@ -236,14 +277,7 @@ export class ShopifyComplianceService {
       }
 
       if (exception) {
-        this.logger.event('error', 'Shopify compliance delivery needs operator review (privacy exception)', 'ShopifyComplianceService', {
-          webhookId: claim.webhookId,
-          topic,
-          shopDomain,
-          exception,
-          matchedIntegrations: holders.length,
-          conflictingIntegrations: conflicts.length,
-        });
+        this.logException(claim, topic, shopDomain, exception, holders.length, conflicts.length);
       }
     } catch (error) {
       await this.fail(claim, error);
@@ -251,30 +285,56 @@ export class ShopifyComplianceService {
     }
   }
 
+  private logException(claim: Claim, topic: string, shopDomain: string, exception: ExceptionReason, matched: number, conflicting: number): void {
+    this.logger.event('error', 'Shopify compliance delivery needs operator review (privacy exception)', 'ShopifyComplianceService', {
+      webhookId: claim.webhookId,
+      topic,
+      shopDomain,
+      exception,
+      matchedIntegrations: matched,
+      conflictingIntegrations: conflicting,
+    });
+  }
+
   /** `claimed` = this attempt owns the delivery; `done` = already completed (processed/exception/resolved); `busy` = running. */
   private async claim(webhookId: string, topic: string, shopDomain: string, body: ShopifyCompliancePayload): Promise<Claim | 'done' | 'busy'> {
     const t = shopifyComplianceWebhooks;
-    const [claimed] = await this.database.client
+    const [inserted] = await this.database.client
       .insert(t)
       .values({
         webhookId,
         topic,
         shopDomain,
-        shopId: body.shop_id === undefined || body.shop_id === null ? null : String(body.shop_id),
+        shopId: shopifyNumericId(body.shop_id) ?? null,
         status: 'processing',
         payload: this.sealPayload(body),
       })
-      .onConflictDoUpdate({
-        target: t.webhookId,
-        set: { status: 'processing', attempts: sql`${t.attempts} + 1`, claimedAt: sql`now()`, error: null },
-        setWhere: sql`${t.status} = 'failed' or (${t.status} = 'processing' and ${t.claimedAt} < now() - ${STALE_CLAIM_INTERVAL})`,
-      })
+      .onConflictDoNothing({ target: t.webhookId })
       .returning({ attempt: t.attempts });
-    if (claimed) {
-      return { webhookId, attempt: claimed.attempt };
+    if (inserted) {
+      return { webhookId, attempt: inserted.attempt };
     }
-    const [existing] = await this.database.client.select({ status: t.status }).from(t).where(eq(t.webhookId, webhookId)).limit(1);
-    return existing && existing.status !== 'processing' && existing.status !== 'failed' ? 'done' : 'busy';
+
+    const retakeable = sql<boolean>`(${t.status} = 'failed' or (${t.status} = 'processing' and ${t.claimedAt} < now() - ${STALE_CLAIM_INTERVAL}))`;
+    const [existing] = await this.database.client
+      .select({ status: t.status, topic: t.topic, payload: t.payload, attempt: t.attempts, retakeable })
+      .from(t)
+      .where(eq(t.webhookId, webhookId))
+      .limit(1);
+    if (!existing?.retakeable) {
+      return existing && existing.status !== 'processing' && existing.status !== 'failed' ? 'done' : 'busy';
+    }
+    // A failed or abandoned delivery is retaken only by the same request; the stored row is never replaced.
+    if (existing.topic !== topic || existing.payload === null || !isDeepStrictEqual(this.openPayload(existing.payload), body)) {
+      throw new ConflictError('This delivery id does not match the stored compliance request.');
+    }
+    // Conditional on the row just compared, so only one of two concurrent retries claims it.
+    const [claimed] = await this.database.client
+      .update(t)
+      .set({ status: 'processing', attempts: sql`${t.attempts} + 1`, claimedAt: sql`now()`, error: null })
+      .where(and(eq(t.webhookId, webhookId), eq(t.attempts, existing.attempt), retakeable, isNotNull(t.payload)))
+      .returning({ attempt: t.attempts });
+    return claimed ? { webhookId, attempt: claimed.attempt } : 'busy';
   }
 
   /**
@@ -343,7 +403,7 @@ export class ShopifyComplianceService {
 
   /** Erases the customer and the orders Shopify lists, in every workspace that holds the store's data. */
   private async redactCustomer(holders: Holder[], body: ShopifyCompliancePayload, shopDomain: string): Promise<Outcome> {
-    const externalId = body.customer?.id !== undefined ? String(body.customer.id) : undefined;
+    const externalId = shopifyNumericId(body.customer?.id);
     const orderIds = Array.isArray(body.orders_to_redact) ? body.orders_to_redact.map(String) : [];
     if (externalId === undefined && orderIds.length === 0) {
       return 'nothing_found';
