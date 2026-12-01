@@ -29,7 +29,8 @@ describe('CustomersPage', () => {
 
     expect(apiFetch).toHaveBeenCalledWith(expect.stringContaining('search=jane'));
     expect(screen.getByText('Jane Doe')).toBeTruthy();
-    expect(screen.getByText('jane@example.com')).toBeTruthy();
+    // Once under the name (narrow screens) and once in the Email column (wide screens); CSS shows one of them.
+    expect(screen.getAllByText('jane@example.com')).toHaveLength(2);
     expect((screen.getByPlaceholderText('Search by email…') as HTMLInputElement).value).toBe('jane');
   });
 

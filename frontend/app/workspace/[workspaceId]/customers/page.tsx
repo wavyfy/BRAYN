@@ -85,10 +85,11 @@ export default async function CustomersPage(props: {
                   <th scope="col" className="px-4 py-2 font-medium">
                     Customer
                   </th>
-                  <th scope="col" className="hidden px-4 py-2 font-medium sm:table-cell">
+                  <th scope="col" className="hidden px-4 py-2 font-medium lg:table-cell">
                     Email
                   </th>
-                  <th scope="col" className="w-10 px-4 py-2">
+                  {/* `relative` keeps the absolutely positioned sr-only label inside the card instead of widening the page. */}
+                  <th scope="col" className="relative w-10 px-4 py-2">
                     <span className="sr-only">Open</span>
                   </th>
                 </tr>
@@ -101,10 +102,16 @@ export default async function CustomersPage(props: {
                       <td className="px-4 py-2.5">
                         <Link href={href} className="flex items-center gap-3 font-medium text-foreground after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-focus/40">
                           <Avatar name={customerName(customer)} size="sm" />
-                          <span className="truncate">{customerName(customer)}</span>
+                          <span className="min-w-0 [overflow-wrap:anywhere]">
+                            {customerName(customer)}
+                            {/* Below lg the Email column is hidden, so the address sits under the name. */}
+                            {customer.email && customer.email !== customerName(customer) && (
+                              <span className="block text-xs font-normal text-muted-foreground lg:hidden">{customer.email}</span>
+                            )}
+                          </span>
                         </Link>
                       </td>
-                      <td className="hidden px-4 py-2.5 text-muted-foreground sm:table-cell">{customer.email && <span className="truncate">{customer.email}</span>}</td>
+                      <td className="hidden px-4 py-2.5 text-muted-foreground [overflow-wrap:anywhere] lg:table-cell">{customer.email}</td>
                       <td className="px-4 py-2.5 text-right">
                         <ChevronRightIcon className="ml-auto h-4 w-4 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground" />
                       </td>

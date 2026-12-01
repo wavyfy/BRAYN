@@ -19,7 +19,7 @@ describe('IntegrationActions', () => {
   });
   afterEach(cleanup);
 
-  it('shows last synced date and lastSyncError', () => {
+  it('reports a failed sync in plain words, never the stored error text', () => {
     render(
       <IntegrationActions
         workspaceId="ws_1"
@@ -27,15 +27,16 @@ describe('IntegrationActions', () => {
         providerLabel="Shopify"
         status="error"
         lastSyncedAt="2026-01-01T00:00:00.000Z"
-        lastSyncError="Could not reach Shopify."
+        lastSyncError="TypeError: fetch failed"
         latestImport={null}
       />,
     );
 
-    expect(screen.getByText('Could not reach Shopify.')).toBeTruthy();
+    expect(screen.getByText(/The last sync with Shopify did not finish/)).toBeTruthy();
+    expect(screen.queryByText(/fetch failed/)).toBeNull();
   });
 
-  it('renders import progress and error from the latest run', () => {
+  it('guides a partial import using only its status and counts', () => {
     render(
       <IntegrationActions
         workspaceId="ws_1"
@@ -55,9 +56,28 @@ describe('IntegrationActions', () => {
       />,
     );
 
-    expect(screen.getByText('Import partial')).toBeTruthy();
-    expect(screen.getByText('42 imported, 3 failed')).toBeTruthy();
-    expect(screen.getByText('Some records failed to normalize.')).toBeTruthy();
+    expect(screen.getByText('Import finished with problems')).toBeTruthy();
+    expect(screen.getByText(/^42 records imported, 3 failed\. .*does not report which records failed or why\./)).toBeTruthy();
+    expect(screen.queryByText('Some records failed to normalize.')).toBeNull();
+  });
+
+  it('guides a failed import without showing the raw error', () => {
+    render(
+      <IntegrationActions
+        workspaceId="ws_1"
+        provider="shopify"
+        providerLabel="Shopify"
+        status="connected"
+        lastSyncedAt={null}
+        lastSyncError={null}
+        latestImport={{ status: 'failed', recordsImported: 1, recordsFailed: 0, error: 'fetch failed', startedAt: '2026-01-01T00:00:00.000Z', completedAt: '2026-01-01T00:05:00.000Z' }}
+      />,
+    );
+
+    expect(screen.getByText('Import failed')).toBeTruthy();
+    expect(screen.getByText(/^1 record imported\. The import stopped before finishing/)).toBeTruthy();
+    expect(screen.queryByText(/fetch failed/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Start import' })).toBeTruthy();
   });
 
   it('starts an import and refreshes on click', async () => {

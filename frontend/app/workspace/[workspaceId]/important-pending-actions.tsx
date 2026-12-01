@@ -23,7 +23,15 @@ export type NotificationsPage = { items: InternalNotification[]; total: number }
  * Dashboard → Important pending actions (doc24; decision Nov 2, 2026): the newest internal notifications created by
  * automation, plus the total. `notifications` is null when the request failed — the rest of the dashboard still renders.
  */
-export function ImportantPendingActions({ workspaceId, notifications }: { workspaceId: string; notifications: NotificationsPage | null }) {
+export function ImportantPendingActions({
+  workspaceId,
+  notifications,
+  showCustomerLinks,
+}: {
+  workspaceId: string;
+  notifications: NotificationsPage | null;
+  showCustomerLinks: boolean;
+}) {
   return (
     <Card className="p-5">
       <SectionHeader
@@ -55,12 +63,14 @@ export function ImportantPendingActions({ workspaceId, notifications }: { worksp
                   {formatRelative(notification.createdAt)}
                 </p>
               </div>
-              <Link
-                href={`/workspace/${workspaceId}/customers/${notification.canonicalCustomerId}`}
-                className="shrink-0 text-[13px] font-medium text-accent hover:underline"
-              >
-                View customer
-              </Link>
+              {showCustomerLinks && (
+                <Link
+                  href={`/workspace/${workspaceId}/customers/${notification.canonicalCustomerId}`}
+                  className="shrink-0 text-[13px] font-medium text-accent hover:underline"
+                >
+                  View customer
+                </Link>
+              )}
             </li>
           ))}
         </ul>

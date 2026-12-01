@@ -16,6 +16,7 @@ import { StatusDot, type BadgeTone } from '@/components/ui/status-badge';
 import { EmptyState } from '@/components/ui/empty-state';
 import { LinkButton } from '@/components/ui/link-button';
 import { ArrowRightIcon } from '@/components/ui/icons';
+import { canViewCustomers } from '@/lib/access';
 import { formatDate, formatDateTime, formatRelative, providerLabel } from '@/lib/format';
 
 type Workspace = { id: string; name: string; createdAt: string };
@@ -47,16 +48,26 @@ const PRIORITIES: { key: Priority; label: string; bar: string; tone: BadgeTone }
 ];
 
 /** Workspace-wide open opportunities by priority — each row's bar is its real share of the open total. */
-function OpportunityBreakdown({ workspaceId, opportunities }: { workspaceId: string; opportunities: DashboardSummary['openOpportunities'] }) {
+function OpportunityBreakdown({
+  workspaceId,
+  opportunities,
+  showCustomerLinks,
+}: {
+  workspaceId: string;
+  opportunities: DashboardSummary['openOpportunities'];
+  showCustomerLinks: boolean;
+}) {
   if (opportunities.total === 0) {
     return (
       <EmptyState
         title="No open opportunities"
         message="Opportunities appear here once BRAYN detects them for your customers."
         action={
-          <LinkButton href={`/workspace/${workspaceId}/customers`} variant="secondary" size="sm">
-            Open customers
-          </LinkButton>
+          showCustomerLinks && (
+            <LinkButton href={`/workspace/${workspaceId}/customers`} variant="secondary" size="sm">
+              Open customers
+            </LinkButton>
+          )
         }
         className="py-10"
       />
@@ -107,6 +118,7 @@ export default async function WorkspacePage(props: { params: Promise<{ workspace
   }
   const role = memberships.find((m) => m.id === workspace.id)?.role;
   const canManage = role === 'owner' || role === 'admin';
+  const showCustomerLinks = canViewCustomers(role);
   // Onboarding (WP5): derived from live data on every load — resumable, nothing stored. A failed import-status read
   // is shown as "couldn't load", never as "not started".
   const commerce = dashboard.integrations.find(
@@ -128,9 +140,11 @@ export default async function WorkspacePage(props: { params: Promise<{ workspace
         title="Dashboard"
         description={workspace.name}
         actions={
-          <LinkButton href={`/workspace/${workspace.id}/customers`} variant="secondary">
-            Customers <ArrowRightIcon className="h-3.5 w-3.5" />
-          </LinkButton>
+          showCustomerLinks && (
+            <LinkButton href={`/workspace/${workspace.id}/customers`} variant="secondary">
+              Customers <ArrowRightIcon className="h-3.5 w-3.5" />
+            </LinkButton>
+          )
         }
       />
 
@@ -149,7 +163,7 @@ export default async function WorkspacePage(props: { params: Promise<{ workspace
           <Metric label="Active recommendations" value={dashboard.activeRecommendationsCount} />
         </MetricStrip>
 
-        <ImportantPendingActions workspaceId={workspace.id} notifications={notifications} />
+        <ImportantPendingActions workspaceId={workspace.id} notifications={notifications} showCustomerLinks={showCustomerLinks} />
 
         <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
           <Card className="p-5">
@@ -157,7 +171,7 @@ export default async function WorkspacePage(props: { params: Promise<{ workspace
               title="Revenue opportunities by priority"
               count={dashboard.openOpportunities.total > 0 ? `${dashboard.openOpportunities.total} open` : undefined}
               action={
-                dashboard.openOpportunities.total > 0 && (
+                showCustomerLinks && dashboard.openOpportunities.total > 0 && (
                   <Link href={`/workspace/${workspace.id}/customers`} className="text-[13px] font-medium text-accent hover:underline">
                     Review customers
                   </Link>
@@ -165,7 +179,7 @@ export default async function WorkspacePage(props: { params: Promise<{ workspace
               }
             />
             <div className="mt-5">
-              <OpportunityBreakdown workspaceId={workspace.id} opportunities={dashboard.openOpportunities} />
+              <OpportunityBreakdown workspaceId={workspace.id} opportunities={dashboard.openOpportunities} showCustomerLinks={showCustomerLinks} />
             </div>
           </Card>
 
