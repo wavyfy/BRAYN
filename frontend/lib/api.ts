@@ -32,7 +32,7 @@ async function toApiError(res: Response): Promise<ApiError> {
     ?.error;
   const message = Array.isArray(errorBody?.message)
     ? errorBody.message.join(' ')
-    : (errorBody?.message ?? `Request failed with status ${res.status}.`);
+    : (errorBody?.message ?? 'BRAYN could not complete the request. Please try again.');
 
   return new ApiError(res.status, errorBody?.code ?? 'UNKNOWN_ERROR', message, errorBody?.requestId);
 }

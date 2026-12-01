@@ -56,7 +56,7 @@ export default async function AutomationsPage({ params }: { params: Promise<{ wo
                         <div className="min-w-0 flex-1">
                           <p className="truncate text-[13px] font-medium text-foreground">{automation.name}</p>
                           <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                            <span className="text-muted-foreground/80">When</span>
+                            <span className="text-muted-foreground">When</span>
                             <span className="rounded-md bg-subtle px-1.5 py-0.5 text-foreground/80 ring-1 ring-inset ring-border">{triggerLabel(automation.triggerType)}</span>
                             <ArrowRightIcon className="h-3 w-3" />
                             <span className="rounded-md bg-subtle px-1.5 py-0.5 text-foreground/80 ring-1 ring-inset ring-border">{actionLabel(automation.actionType)}</span>

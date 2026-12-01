@@ -5,7 +5,7 @@ import { usePathname } from 'next/navigation';
 import { useEffect, useRef, type ComponentType, type SVGProps } from 'react';
 import { UserButton } from '@clerk/nextjs';
 import { cn } from '@/lib/utils';
-import { RoleBadge } from '@/components/ui/badge';
+import { canViewAutomations, canViewCustomers } from '@/lib/access';
 import {
   AutomationsIcon,
   CheckIcon,
@@ -29,7 +29,7 @@ function BraynMark() {
   );
 }
 
-/** Switch between the workspaces this user actually belongs to (native disclosure — keyboard/escape handled by the browser). */
+/** Switch between the workspaces this user actually belongs to. A native disclosure; browsers do not close it on Escape, so that is handled here. */
 function WorkspaceSwitcher({ current, workspaces }: { current: WorkspaceSummary | undefined; workspaces: WorkspaceSummary[] }) {
   const ref = useRef<HTMLDetailsElement>(null);
   const pathname = usePathname();
@@ -47,7 +47,15 @@ function WorkspaceSwitcher({ current, workspaces }: { current: WorkspaceSummary 
   }, []);
 
   return (
-    <details ref={ref} className="group relative">
+    <details
+      ref={ref}
+      className="group relative"
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || !ref.current?.open) return;
+        ref.current.open = false;
+        ref.current.querySelector('summary')?.focus();
+      }}
+    >
       <summary className="flex cursor-pointer list-none items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors hover:bg-foreground/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/40 [&::-webkit-details-marker]:hidden">
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13px] font-semibold text-foreground">{current?.name ?? 'Workspace'}</span>
@@ -102,13 +110,13 @@ export function WorkspaceShell({
       label: 'Workspace',
       items: [
         { label: 'Dashboard', href: base, icon: DashboardIcon, exact: true },
-        { label: 'Customers', href: `${base}/customers`, icon: CustomersIcon },
+        ...(canViewCustomers(current?.role) ? [{ label: 'Customers', href: `${base}/customers`, icon: CustomersIcon }] : []),
       ],
     },
     {
       label: 'Intelligence',
       items: [
-        { label: 'Automations', href: `${base}/automations`, icon: AutomationsIcon },
+        ...(canViewAutomations(current?.role) ? [{ label: 'Automations', href: `${base}/automations`, icon: AutomationsIcon }] : []),
         { label: 'Knowledge', href: `${base}/knowledge`, icon: KnowledgeIcon },
         ...(canManage ? [{ label: 'AI Actions', href: `${base}/ai-actions`, icon: ShieldIcon }] : []),
       ],
@@ -123,6 +131,12 @@ export function WorkspaceShell({
 
   return (
     <div className="min-h-screen md:flex">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-md focus:bg-surface focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-foreground focus:shadow-raised focus:ring-2 focus:ring-focus"
+      >
+        Skip to content
+      </a>
       <aside className="hidden shrink-0 md:sticky md:top-0 md:flex md:h-screen md:w-[232px] md:flex-col md:px-3 md:py-3">
         <Link href="/" className="flex items-center gap-2 px-2 py-1.5">
           <BraynMark />
@@ -136,7 +150,7 @@ export function WorkspaceShell({
         <nav aria-label="Workspace" className="mt-4 flex-1 space-y-5 overflow-y-auto">
           {groups.map((group) => (
             <div key={group.label}>
-              <p className="px-2 pb-1 text-xs font-medium text-muted-foreground/80">{group.label}</p>
+              <p className="px-2 pb-1 text-xs font-medium text-muted-foreground">{group.label}</p>
               <ul className="space-y-px">
                 {group.items.map((item) => {
                   const active = isActive(item);
@@ -180,27 +194,26 @@ export function WorkspaceShell({
       </aside>
 
       <div className="min-w-0 flex-1 md:py-2 md:pr-2">
-        {/* Small screens: compact top bar in place of the sidebar. */}
+        {/* Small screens: compact top bar in place of the sidebar. Every destination is visible, with no sideways scrolling. */}
         <div className="border-b border-border bg-surface md:hidden">
-          <div className="flex items-center justify-between gap-3 px-4 py-2.5">
-            <Link href="/" className="flex min-w-0 flex-1 items-center gap-2">
+          <div className="flex items-center gap-2 px-3 py-2">
+            <Link href="/" aria-label="All workspaces" className="flex h-11 w-9 shrink-0 items-center justify-center rounded-md">
               <BraynMark />
-              <span className="truncate text-sm font-semibold text-foreground">{current?.name ?? 'BRAYN'}</span>
             </Link>
-            <div className="flex shrink-0 items-center gap-2">
-              {current?.role && <RoleBadge role={current.role} />}
-              <UserButton />
+            <div className="min-w-0 flex-1">
+              <WorkspaceSwitcher current={current} workspaces={workspaces} />
             </div>
+            <UserButton />
           </div>
-          <nav aria-label="Workspace" className="flex gap-1 overflow-x-auto px-3 pb-2">
+          <nav aria-label="Workspace" className="grid grid-cols-3 gap-1 px-3 pb-2">
             {groups.flatMap((group) => group.items).map((item) => (
               <Link
                 key={item.href}
                 href={item.href}
                 aria-current={isActive(item) ? 'page' : undefined}
                 className={cn(
-                  'shrink-0 whitespace-nowrap rounded-md px-2.5 py-1.5 text-[13px] font-medium',
-                  isActive(item) ? 'bg-subtle text-foreground' : 'text-muted-foreground',
+                  'flex min-h-11 items-center justify-center rounded-md px-1 text-center text-[13px] font-medium',
+                  isActive(item) ? 'bg-subtle text-foreground ring-1 ring-inset ring-border' : 'text-muted-foreground',
                 )}
               >
                 {item.label}
@@ -209,7 +222,7 @@ export function WorkspaceShell({
           </nav>
         </div>
 
-        <div className="min-h-[calc(100vh-1rem)] overflow-hidden bg-canvas md:rounded-xl md:border md:border-border md:shadow-raised">{children}</div>
+        <div id="main-content" tabIndex={-1} className="min-h-[calc(100vh-1rem)] overflow-hidden bg-canvas md:rounded-xl md:border md:border-border md:shadow-raised">{children}</div>
       </div>
     </div>
   );
