@@ -2,7 +2,6 @@ import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Patch, Post
 import { ZodValidationPipe } from '../../common/api/zod-validation.pipe';
 import { RequestContext } from '../../common/logging/request-context';
 import { UnauthenticatedError } from '../../common/errors/app-error';
-import { UserService } from './user.service';
 import { WorkspaceMembershipService } from './workspace-membership.service';
 import { WorkspaceMembershipGuard } from './workspace-membership.guard';
 import { RequireWorkspaceRole } from './require-workspace-role.decorator';
@@ -21,10 +20,7 @@ import { updateMemberRoleSchema, type UpdateMemberRoleInput } from './dto/update
 @Controller('workspaces/:workspaceId/members')
 @UseGuards(WorkspaceMembershipGuard)
 export class WorkspaceMembershipController {
-  constructor(
-    private readonly membershipService: WorkspaceMembershipService,
-    private readonly userService: UserService,
-  ) {}
+  constructor(private readonly membershipService: WorkspaceMembershipService) {}
 
   @Post()
   @RequireWorkspaceRole('owner', 'admin')
@@ -33,7 +29,7 @@ export class WorkspaceMembershipController {
     @Body(new ZodValidationPipe(addMemberSchema))
     body: AddMemberInput,
   ) {
-    return this.membershipService.addMember(workspaceId, body.userId, body.role);
+    return this.membershipService.addMember(workspaceId, this.actorUserId(), body.userId, body.role);
   }
 
   @Get()
@@ -49,26 +45,29 @@ export class WorkspaceMembershipController {
     @Body(new ZodValidationPipe(updateMemberRoleSchema))
     body: UpdateMemberRoleInput,
   ) {
-    return this.membershipService.updateRole(workspaceId, userId, body.role);
+    return this.membershipService.updateRole(workspaceId, this.actorUserId(), userId, body.role);
   }
 
   @Delete(':userId')
   @HttpCode(HttpStatus.NO_CONTENT)
   @RequireWorkspaceRole('owner', 'admin')
   async removeMember(@Param('workspaceId') workspaceId: string, @Param('userId') userId: string) {
-    await this.membershipService.removeMember(workspaceId, userId);
+    await this.membershipService.removeMember(workspaceId, this.actorUserId(), userId);
   }
 
   /** Doc 28 "Permission Changes" — the only way to remove/demote the last owner. */
   @Post(':userId/ownership-transfer')
   @RequireWorkspaceRole('owner')
   async transferOwnership(@Param('workspaceId') workspaceId: string, @Param('userId') userId: string) {
-    const clerkUserId = RequestContext.get()?.userId;
-    if (!clerkUserId) {
+    return this.membershipService.transferOwnership(workspaceId, this.actorUserId(), userId);
+  }
+
+  /** The internal user id WorkspaceMembershipGuard resolved for this request. Fails closed if it is missing. */
+  private actorUserId(): string {
+    const actorUserId = RequestContext.get()?.actorUserId;
+    if (!actorUserId) {
       throw new UnauthenticatedError('A bearer token is required.');
     }
-
-    const caller = await this.userService.findOrCreateByClerkId(clerkUserId);
-    return this.membershipService.transferOwnership(workspaceId, caller.id, userId);
+    return actorUserId;
   }
 }

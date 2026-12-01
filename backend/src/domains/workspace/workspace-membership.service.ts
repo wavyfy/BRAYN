@@ -1,15 +1,20 @@
 import { Injectable } from '@nestjs/common';
 import { and, count, eq } from 'drizzle-orm';
+import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { DatabaseService } from '../../database/database.service';
+import { lockWithin } from '../../database/lock-wait';
 import { workspaceMemberships } from '../../database/schema/workspace-memberships';
 import { workspaces } from '../../database/schema/workspaces';
 import { workspaceMembershipAuditLog } from '../../database/schema/workspace-membership-audit-log';
-import { ConflictError, NotFoundError, ValidationError } from '../../common/errors/app-error';
+import { ConflictError, NotFoundError, UnauthorizedError, ValidationError } from '../../common/errors/app-error';
 import { RequestContext } from '../../common/logging/request-context';
 import { StructuredLoggerService } from '../../common/logging/structured-logger.service';
 import type { WorkspaceRole } from './dto/add-member.schema';
 
 type WorkspaceAdminAuditAction = 'member_added' | 'member_removed' | 'role_changed' | 'ownership_transferred';
+
+/** How long a membership change waits for another one on the same workspace before answering "busy, retry" (503). */
+export const WORKSPACE_LOCK_WAIT_MS = 5_000;
 
 @Injectable()
 export class WorkspaceMembershipService {
@@ -18,18 +23,43 @@ export class WorkspaceMembershipService {
     private readonly logger: StructuredLoggerService,
   ) {}
 
-  async addMember(workspaceId: string, userId: string, role: WorkspaceRole) {
-    const [membership] = await this.database.client
-      .insert(workspaceMemberships)
-      .values({ workspaceId, userId, role })
-      .onConflictDoNothing()
-      .returning();
+  /**
+   * The first owner of a workspace that has no members yet (workspace creation and the demo seed) — the only way a
+   * membership is written without an acting member. Refused once anyone belongs to the workspace.
+   */
+  async addInitialOwner(workspaceId: string, userId: string) {
+    return this.database.transaction(async (tx) => {
+      await this.lockWorkspace(tx, workspaceId);
+      const [existing] = await tx
+        .select()
+        .from(workspaceMemberships)
+        .where(eq(workspaceMemberships.workspaceId, workspaceId))
+        .limit(1);
+      if (existing) {
+        throw new ConflictError('This workspace already has members.');
+      }
 
-    if (!membership) {
-      throw new ConflictError('This user is already a member of the workspace.');
-    }
+      const [membership] = await tx.insert(workspaceMemberships).values({ workspaceId, userId, role: 'owner' }).returning();
+      return membership;
+    });
+  }
 
-    await this.recordAudit(workspaceId, 'member_added', userId, { role });
+  async addMember(workspaceId: string, actorUserId: string, userId: string, role: WorkspaceRole) {
+    const { result: membership, actorRole } = await this.withMemberLock(workspaceId, actorUserId, async (tx, actorRole) => {
+      this.assertMayChangeOwnership(actorRole, role);
+
+      const [inserted] = await tx
+        .insert(workspaceMemberships)
+        .values({ workspaceId, userId, role })
+        .onConflictDoNothing()
+        .returning();
+      if (!inserted) {
+        throw new ConflictError('This user is already a member of the workspace.');
+      }
+      return inserted;
+    });
+
+    await this.recordAudit(workspaceId, actorRole, 'member_added', userId, { role });
     return membership;
   }
 
@@ -49,8 +79,8 @@ export class WorkspaceMembershipService {
       .where(eq(workspaceMemberships.userId, userId));
   }
 
-  async findMembership(workspaceId: string, userId: string) {
-    const [membership] = await this.database.client
+  async findMembership(workspaceId: string, userId: string, db: NodePgDatabase = this.database.client) {
+    const [membership] = await db
       .select()
       .from(workspaceMemberships)
       .where(and(eq(workspaceMemberships.workspaceId, workspaceId), eq(workspaceMemberships.userId, userId)))
@@ -59,43 +89,54 @@ export class WorkspaceMembershipService {
     return membership ?? null;
   }
 
-  /** Doc 28 "User/role management": owner Full, admin Manage. */
-  async removeMember(workspaceId: string, userId: string) {
-    const membership = await this.findMembership(workspaceId, userId);
-    if (!membership) {
-      throw new NotFoundError('This user is not a member of the workspace.');
-    }
-    if (membership.role === 'owner') {
-      await this.assertNotLastOwner(workspaceId);
-    }
+  /** Doc 28 "User/role management": owner Full, admin Manage — but only an owner may remove an owner. */
+  async removeMember(workspaceId: string, actorUserId: string, userId: string) {
+    const { result: removedRole, actorRole } = await this.withMemberLock(workspaceId, actorUserId, async (tx, actorRole) => {
+      const membership = await this.findMembership(workspaceId, userId, tx);
+      if (!membership) {
+        throw new NotFoundError('This user is not a member of the workspace.');
+      }
+      this.assertMayChangeOwnership(actorRole, membership.role);
+      if (membership.role === 'owner') {
+        await this.assertNotLastOwner(tx, workspaceId);
+      }
 
-    await this.database.client
-      .delete(workspaceMemberships)
-      .where(and(eq(workspaceMemberships.workspaceId, workspaceId), eq(workspaceMemberships.userId, userId)));
+      await tx
+        .delete(workspaceMemberships)
+        .where(and(eq(workspaceMemberships.workspaceId, workspaceId), eq(workspaceMemberships.userId, userId)));
+      return membership.role;
+    });
 
-    await this.recordAudit(workspaceId, 'member_removed', userId, { role: membership.role });
+    await this.recordAudit(workspaceId, actorRole, 'member_removed', userId, { role: removedRole });
   }
 
-  /** Doc 28 "User/role management": owner Full, admin Manage. */
-  async updateRole(workspaceId: string, userId: string, role: WorkspaceRole) {
-    const membership = await this.findMembership(workspaceId, userId);
-    if (!membership) {
-      throw new NotFoundError('This user is not a member of the workspace.');
-    }
-    if (membership.role === 'owner' && role !== 'owner') {
-      await this.assertNotLastOwner(workspaceId);
-    }
+  /** Doc 28 "User/role management": owner Full, admin Manage — but only an owner may grant or change the owner role. */
+  async updateRole(workspaceId: string, actorUserId: string, userId: string, role: WorkspaceRole) {
+    const {
+      result: { previousRole, updated },
+      actorRole,
+    } = await this.withMemberLock(workspaceId, actorUserId, async (tx, actorRole) => {
+      const membership = await this.findMembership(workspaceId, userId, tx);
+      if (!membership) {
+        throw new NotFoundError('This user is not a member of the workspace.');
+      }
+      this.assertMayChangeOwnership(actorRole, membership.role, role);
+      if (membership.role === 'owner' && role !== 'owner') {
+        await this.assertNotLastOwner(tx, workspaceId);
+      }
 
-    const [updated] = await this.database.client
-      .update(workspaceMemberships)
-      .set({ role })
-      .where(and(eq(workspaceMemberships.workspaceId, workspaceId), eq(workspaceMemberships.userId, userId)))
-      .returning();
+      const [row] = await tx
+        .update(workspaceMemberships)
+        .set({ role })
+        .where(and(eq(workspaceMemberships.workspaceId, workspaceId), eq(workspaceMemberships.userId, userId)))
+        .returning();
+      return { previousRole: membership.role, updated: row };
+    });
 
     // Only an actual change is an auditable "role changed" event — a caller re-submitting the
-    // same role (e.g. the owner-keeps-owner case below) didn't change anything to record.
-    if (membership.role !== role) {
-      await this.recordAudit(workspaceId, 'role_changed', userId, { fromRole: membership.role, toRole: role });
+    // same role (e.g. an owner keeping owner) didn't change anything to record.
+    if (previousRole !== role) {
+      await this.recordAudit(workspaceId, actorRole, 'role_changed', userId, { fromRole: previousRole, toRole: role });
     }
 
     return updated;
@@ -111,12 +152,12 @@ export class WorkspaceMembershipService {
       throw new ValidationError('You already own this workspace.');
     }
 
-    const updated = await this.database.transaction(async (tx) => {
-      const [target] = await tx
-        .select()
-        .from(workspaceMemberships)
-        .where(and(eq(workspaceMemberships.workspaceId, workspaceId), eq(workspaceMemberships.userId, toUserId)))
-        .limit(1);
+    const { result: updated, actorRole } = await this.withMemberLock(workspaceId, fromUserId, async (tx, actorRole) => {
+      // The guard saw an owner before the lock was taken; a transfer or demotion may have happened since.
+      if (actorRole !== 'owner') {
+        throw new UnauthorizedError('Only a workspace owner can change ownership.');
+      }
+      const target = await this.findMembership(workspaceId, toUserId, tx);
       if (!target) {
         throw new NotFoundError('This user is not a member of the workspace.');
       }
@@ -137,8 +178,46 @@ export class WorkspaceMembershipService {
 
     // Recorded after the transaction commits, in its own best-effort write — an audit failure
     // must never roll back an ownership transfer that has already genuinely happened.
-    await this.recordAudit(workspaceId, 'ownership_transferred', toUserId, { fromUserId });
+    await this.recordAudit(workspaceId, actorRole, 'ownership_transferred', toUserId, { fromUserId });
     return updated;
+  }
+
+  /**
+   * Every change to an existing workspace's memberships runs here. The workspace row lock makes them take turns, and
+   * the acting member's role is read again *after* the lock: the guard's earlier read can be stale by then. Without
+   * both, two requests could each pass the last-owner check and leave no owner.
+   */
+  private async withMemberLock<T>(
+    workspaceId: string,
+    actorUserId: string,
+    change: (tx: NodePgDatabase, actorRole: WorkspaceRole) => Promise<T>,
+  ): Promise<{ result: T; actorRole: WorkspaceRole }> {
+    return this.database.transaction(async (tx) => {
+      await this.lockWorkspace(tx, workspaceId);
+      const actor = await this.findMembership(workspaceId, actorUserId, tx);
+      if (!actor || (actor.role !== 'owner' && actor.role !== 'admin')) {
+        throw new UnauthorizedError('Your role does not permit this action.');
+      }
+      return { result: await change(tx, actor.role), actorRole: actor.role };
+    });
+  }
+
+  /**
+   * `no key update`: serializes membership changes without blocking inserts that only reference the workspace.
+   * The wait is bounded because every waiter holds a pooled connection; on timeout `LockBusyError` rolls the
+   * transaction back before anything is written.
+   */
+  private async lockWorkspace(tx: NodePgDatabase, workspaceId: string): Promise<void> {
+    await lockWithin(tx, WORKSPACE_LOCK_WAIT_MS, 'workspace-membership', () =>
+      tx.select({ id: workspaces.id }).from(workspaces).where(eq(workspaces.id, workspaceId)).for('no key update'),
+    );
+  }
+
+  /** Doc 28 "Owner-only operations remain restricted": granting, changing or removing ownership needs an owner. */
+  private assertMayChangeOwnership(actorRole: WorkspaceRole, ...rolesTouched: WorkspaceRole[]): void {
+    if (actorRole !== 'owner' && rolesTouched.includes('owner')) {
+      throw new UnauthorizedError('Only a workspace owner can change ownership.');
+    }
   }
 
   /**
@@ -152,6 +231,8 @@ export class WorkspaceMembershipService {
    */
   private async recordAudit(
     workspaceId: string,
+    /** The actor's role as verified under the workspace lock — the guard's earlier read can be stale. */
+    actorRole: WorkspaceRole,
     action: WorkspaceAdminAuditAction,
     targetUserId: string,
     metadata: Record<string, unknown>,
@@ -165,7 +246,7 @@ export class WorkspaceMembershipService {
       await this.database.client.insert(workspaceMembershipAuditLog).values({
         workspaceId,
         actorUserId: store.actorUserId,
-        actorRole: store.actorRole as 'owner' | 'admin' | 'marketing' | 'support' | 'analyst',
+        actorRole,
         action,
         targetUserId,
         metadata,
@@ -178,8 +259,8 @@ export class WorkspaceMembershipService {
   }
 
   /** A workspace must always keep at least one owner able to manage it. */
-  private async assertNotLastOwner(workspaceId: string) {
-    const [row] = await this.database.client
+  private async assertNotLastOwner(tx: NodePgDatabase, workspaceId: string) {
+    const [row] = await tx
       .select({ owners: count() })
       .from(workspaceMemberships)
       .where(and(eq(workspaceMemberships.workspaceId, workspaceId), eq(workspaceMemberships.role, 'owner')));
