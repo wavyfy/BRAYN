@@ -1,5 +1,7 @@
 import { ShopifyComplianceMonitorController } from './providers/shopify/shopify-compliance-monitor.controller';
 import { InternalMonitorGuard } from '../../common/auth/internal-monitor.guard';
+import { ProcessingMonitorController } from './processing-monitor.controller';
+import { ProcessingMonitorService } from './processing-monitor.service';
 import { Module } from '@nestjs/common';
 import { WorkspaceModule } from '../workspace/workspace.module';
 import { CommerceModule } from '../commerce/commerce.module';
@@ -71,9 +73,11 @@ import { ShopifyWebhookMigrationGuard } from './providers/shopify/shopify-webhoo
     CustomerErasureController,
     ShopifyWebhookMigrationController,
     ShopifyComplianceMonitorController,
+    ProcessingMonitorController,
   ],
   providers: [
     InternalMonitorGuard,
+    ProcessingMonitorService,
     IntegrationService,
     CustomerErasureService,
     ProviderRegistry,
