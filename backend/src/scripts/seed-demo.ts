@@ -196,7 +196,7 @@ async function main() {
     const existing = (await membershipService.listByUser(owner.userId)).find((w) => w.name === DEMO_WORKSPACE_NAME);
     const workspaceId = existing?.id ?? (await workspaceService.create(DEMO_WORKSPACE_NAME)).id;
     if (!existing) {
-      await membershipService.addMember(workspaceId, owner.userId, 'owner');
+      await membershipService.addInitialOwner(workspaceId, owner.userId);
     }
 
     // 2. Integrations (no provider credentials — nothing here ever calls Shopify).
