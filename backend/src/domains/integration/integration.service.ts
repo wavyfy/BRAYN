@@ -61,6 +61,7 @@ import type { ReconciliationRequestedPayload } from './reconciliation-processor.
 import type { SyncRequestedPayload } from './sync-processor.service';
 import type { IntegrationProvider } from './dto/connect-integration.schema';
 import type { Env } from '../../config/env.schema';
+import { ERASURE_LOCK_BUDGET_MS, LockBudget } from '../../database/lock-wait';
 
 /** Refresh a bit before actual expiry (shopify.dev's own offline-token example refreshes ~60s early) rather than racing a request against the exact cutoff. */
 const CREDENTIAL_REFRESH_SKEW_MS = 60_000;
@@ -158,6 +159,9 @@ export class IntegrationService {
     private readonly reconciliationRunService: ReconciliationRunService,
     private readonly eventBus: EventBus,
   ) {}
+
+  /** Lock waiting one shop/redact delivery may spend in total. A property only so tests can lengthen it. */
+  erasureLockBudgetMs = ERASURE_LOCK_BUDGET_MS;
 
   async listByWorkspace(workspaceId: string) {
     return this.database.client
@@ -718,7 +722,10 @@ export class IntegrationService {
    * calls for. A no-op (returns `found: false`) if the id doesn't exist —
    * a repeat delivery for an already-erased shop is safe.
    */
-  async eraseIntegrationForShopRedact(integrationId: string): Promise<{ found: boolean }> {
+  async eraseIntegrationForShopRedact(
+    integrationId: string,
+    budget: LockBudget = new LockBudget(this.erasureLockBudgetMs),
+  ): Promise<{ found: boolean }> {
     return this.database.transaction(async (tx) => {
       const [integration] = await tx.select().from(integrations).where(eq(integrations.id, integrationId)).limit(1);
       if (!integration) {
@@ -726,7 +733,7 @@ export class IntegrationService {
       }
 
       // Before any row lock: waits for product writes in flight and holds new ones until this commits (see the helper).
-      await lockCatalogForErasure(tx, integration.id);
+      await lockCatalogForErasure(tx, integration.id, budget);
 
       await this.purgeIntegrationCommerceData(tx, integration.workspaceId, integration.id);
 
