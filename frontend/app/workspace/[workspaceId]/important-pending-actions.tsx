@@ -3,6 +3,7 @@ import { Card } from '@/components/ui/card';
 import { SectionHeader } from '@/components/ui/section';
 import { EmptyState } from '@/components/ui/empty-state';
 import { ErrorText } from '@/components/ui/alert';
+import { RetryButton } from '@/components/retry-button';
 import { PriorityBadge, type Priority } from '@/components/ui/priority-badge';
 import { formatDateTime, formatRelative } from '@/lib/format';
 import { opportunityTypeLabel } from './customers/[canonicalCustomerId]/revenue-opportunities';
@@ -40,8 +41,9 @@ export function ImportantPendingActions({
         count={notifications && notifications.total > 0 ? `${notifications.total} total` : undefined}
       />
       {notifications === null ? (
-        <div className="mt-4">
-          <ErrorText>Could not load notifications. Refresh the page to try again.</ErrorText>
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          <ErrorText>Could not load notifications.</ErrorText>
+          <RetryButton />
         </div>
       ) : notifications.items.length === 0 ? (
         <EmptyState

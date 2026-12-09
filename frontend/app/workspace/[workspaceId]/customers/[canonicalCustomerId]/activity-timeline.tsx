@@ -1,3 +1,4 @@
+import { formatAmount } from '@/lib/money';
 import type { ComponentType, SVGProps } from 'react';
 import { EmptyState } from '@/components/ui/empty-state';
 import { CancelIcon, CursorIcon, OrderIcon, RefundIcon, ShipmentIcon, UserPlusIcon } from '@/components/ui/icons';
@@ -60,7 +61,7 @@ function ActivityLabel({ entry }: { entry: ActivityEntry }) {
       return (
         <span className="text-foreground">
           Order placed via <span className="capitalize">{entry.provider}</span>
-          {entry.totalPrice && <span className="font-semibold tabular-nums"> · {entry.totalPrice}</span>}
+          {entry.totalPrice && <span className="font-semibold tabular-nums"> · {formatAmount(entry.totalPrice)}</span>}
         </span>
       );
     case 'customer_created':

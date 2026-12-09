@@ -2,7 +2,14 @@ import Link from 'next/link';
 import { apiFetch, ApiError } from '@/lib/api';
 import { ImportantPendingActions, type NotificationsPage } from './important-pending-actions';
 import { OnboardingChecklist } from './onboarding-checklist';
-import { deriveOnboarding, SUPPORTED_COMMERCE_PLATFORMS, type OnboardingImportRun } from '@/lib/onboarding';
+import { NeedsAttention } from './needs-attention';
+import { formatAmount, AMOUNT_UNIT_NOTE } from '@/lib/money';
+import { integrationStatusSummary } from '@/lib/dashboard-insights';
+import {
+  deriveOnboarding,
+  SUPPORTED_COMMERCE_PLATFORMS,
+  type OnboardingImportRun,
+} from '@/lib/onboarding';
 import { Card } from '@/components/ui/card';
 import { ApiErrorState } from '@/components/api-error-state';
 import { PageBody, PageHeader } from '@/components/ui/page-header';
@@ -69,14 +76,18 @@ function OpportunityBreakdown({
   }
 
   return (
-    <ul className="space-y-3">
+    <ul aria-label="Open opportunities by priority" className="space-y-3">
       {PRIORITIES.map(({ key, label, bar }) => {
         const count = opportunities.byPriority[key] ?? 0;
         const share = Math.round((count / opportunities.total) * 100);
         return (
           <li key={key} className="grid grid-cols-[88px_1fr_40px] items-center gap-3 text-[13px]">
             <span className="text-foreground/80">{label}</span>
-            <span className="h-2 overflow-hidden rounded-full bg-subtle" role="img" aria-label={`${label}: ${count} of ${opportunities.total}`}>
+            <span
+              className="h-2 overflow-hidden rounded-full bg-subtle"
+              role="img"
+              aria-label={`${label}: ${count} of ${opportunities.total}`}
+            >
               <span className={`block h-full rounded-full ${bar}`} style={{ width: `${share}%` }} />
             </span>
             <span className="text-right font-medium tabular-nums text-foreground">{count}</span>
@@ -114,10 +125,16 @@ export default async function WorkspacePage(props: { params: Promise<{ workspace
   // Onboarding (WP5): derived from live data on every load — resumable, nothing stored. A failed import-status read
   // is shown as "couldn't load", never as "not started".
   const commerce = dashboard.integrations.find(
-    (integration) => (SUPPORTED_COMMERCE_PLATFORMS as readonly string[]).includes(integration.provider) && integration.status !== 'disconnected',
+    (integration) =>
+      (SUPPORTED_COMMERCE_PLATFORMS as readonly string[]).includes(integration.provider) &&
+      integration.status !== 'disconnected',
   );
   const commerceImport: OnboardingImportRun | undefined = commerce
-    ? await (apiFetch(`/api/v1/workspaces/${params.workspaceId}/integrations/${commerce.provider}/import`) as Promise<OnboardingImportRun>).then(
+    ? await (
+        apiFetch(
+          `/api/v1/workspaces/${params.workspaceId}/integrations/${commerce.provider}/import`,
+        ) as Promise<OnboardingImportRun>
+      ).then(
         (run) => run ?? null,
         () => undefined,
       )
@@ -146,7 +163,11 @@ export default async function WorkspacePage(props: { params: Promise<{ workspace
         <MetricStrip>
           <Metric label="Customers" value={dashboard.customersCount} />
           <Metric label="Orders" value={dashboard.commerce.ordersCount} />
-          <Metric label="Total spend" value={dashboard.commerce.totalSpent} hint="All orders, as recorded by your store" />
+          <Metric
+            label="Order value"
+            value={formatAmount(dashboard.commerce.totalSpent)}
+            hint="Currency not recorded"
+          />
           <Metric
             label="Open opportunities"
             value={dashboard.openOpportunities.total}
@@ -155,31 +176,59 @@ export default async function WorkspacePage(props: { params: Promise<{ workspace
           <Metric label="Active recommendations" value={dashboard.activeRecommendationsCount} />
         </MetricStrip>
 
-        <ImportantPendingActions workspaceId={workspace.id} notifications={notifications} showCustomerLinks={showCustomerLinks} />
+        <p className="-mt-5 text-xs text-muted-foreground">{AMOUNT_UNIT_NOTE}</p>
+
+        <NeedsAttention
+          workspaceId={workspace.id}
+          dashboard={dashboard}
+          showCustomerLinks={showCustomerLinks}
+        />
+
+        <ImportantPendingActions
+          workspaceId={workspace.id}
+          notifications={notifications}
+          showCustomerLinks={showCustomerLinks}
+        />
 
         <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
           <Card className="p-5">
             <SectionHeader
               title="Revenue opportunities by priority"
-              count={dashboard.openOpportunities.total > 0 ? `${dashboard.openOpportunities.total} open` : undefined}
+              count={
+                dashboard.openOpportunities.total > 0
+                  ? `${dashboard.openOpportunities.total} open`
+                  : undefined
+              }
               action={
-                showCustomerLinks && dashboard.openOpportunities.total > 0 && (
-                  <Link href={`/workspace/${workspace.id}/customers`} className="text-[13px] font-medium text-accent hover:underline">
+                showCustomerLinks &&
+                dashboard.openOpportunities.total > 0 && (
+                  <Link
+                    href={`/workspace/${workspace.id}/customers`}
+                    className="inline-flex items-center text-[13px] font-medium text-accent hover:underline max-md:min-h-11"
+                  >
                     Review customers
                   </Link>
                 )
               }
             />
             <div className="mt-5">
-              <OpportunityBreakdown workspaceId={workspace.id} opportunities={dashboard.openOpportunities} showCustomerLinks={showCustomerLinks} />
+              <OpportunityBreakdown
+                workspaceId={workspace.id}
+                opportunities={dashboard.openOpportunities}
+                showCustomerLinks={showCustomerLinks}
+              />
             </div>
           </Card>
 
           <Card className="p-5">
             <SectionHeader
               title="Connected sources"
+              count={integrationStatusSummary(dashboard.integrations) || undefined}
               action={
-                <Link href={`/workspace/${workspace.id}/integrations`} className="text-[13px] font-medium text-accent hover:underline">
+                <Link
+                  href={`/workspace/${workspace.id}/integrations`}
+                  className="inline-flex items-center text-[13px] font-medium text-accent hover:underline max-md:min-h-11"
+                >
                   Manage
                 </Link>
               }
@@ -189,19 +238,35 @@ export default async function WorkspacePage(props: { params: Promise<{ workspace
             ) : (
               <ul className="mt-3 divide-y divide-border">
                 {dashboard.integrations.map((integration) => (
-                  <li key={integration.provider} className="flex items-center justify-between gap-3 py-2.5">
+                  <li
+                    key={integration.provider}
+                    className="flex items-center justify-between gap-3 py-2.5"
+                  >
                     <div className="flex min-w-0 items-center gap-2.5">
-                      <span aria-hidden className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-subtle text-xs font-semibold text-foreground/70 ring-1 ring-inset ring-border">
+                      <span
+                        aria-hidden
+                        className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-subtle text-xs font-semibold text-foreground/70 ring-1 ring-inset ring-border"
+                      >
                         {providerLabel(integration.provider).charAt(0)}
                       </span>
                       <div className="min-w-0">
-                        <p className="truncate text-[13px] font-medium text-foreground">{providerLabel(integration.provider)}</p>
-                        <p className="text-xs text-muted-foreground" title={formatDateTime(integration.lastSyncedAt)}>
-                          {integration.lastSyncedAt ? `Synced ${formatRelative(integration.lastSyncedAt)}` : 'Not synced yet'}
+                        <p className="truncate text-[13px] font-medium text-foreground">
+                          {providerLabel(integration.provider)}
+                        </p>
+                        <p
+                          className="text-xs text-muted-foreground"
+                          title={formatDateTime(integration.lastSyncedAt)}
+                        >
+                          {integration.lastSyncedAt
+                            ? `Synced ${formatRelative(integration.lastSyncedAt)}`
+                            : 'Not synced yet'}
                         </p>
                       </div>
                     </div>
-                    <StatusDot tone={integrationStatusTone[integration.status] ?? 'neutral'} className="capitalize">
+                    <StatusDot
+                      tone={integrationStatusTone[integration.status] ?? 'neutral'}
+                      className="capitalize"
+                    >
                       {integration.status}
                     </StatusDot>
                   </li>

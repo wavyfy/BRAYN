@@ -294,7 +294,7 @@ describe('CustomerDetailPage — Revenue opportunities & risk (Phase 6)', () => 
   it('shows estimated revenue only when the backend returns one', async () => {
     await renderWith({ opportunities: [opportunity({ id: 'opp_1', estimatedRevenue: null })] });
 
-    expect(screen.queryByText('Est. revenue')).toBeNull();
+    expect(screen.queryByText('Est. revenue, no currency')).toBeNull();
     expect(screen.getByText('80% confidence')).toBeTruthy();
   });
 
