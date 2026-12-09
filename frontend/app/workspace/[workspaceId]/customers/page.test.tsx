@@ -8,6 +8,8 @@ vi.mock('@/lib/api', async () => {
   return { ...actual, apiFetch };
 });
 
+vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
+
 import { ApiError } from '@/lib/api';
 import CustomersPage from './page';
 
@@ -103,5 +105,35 @@ describe('CustomersPage', () => {
     apiFetch.mockResolvedValueOnce({ customers: [], page: 1, limit: 20, hasMore: false });
     render(await CustomersPage({ params: Promise.resolve({ workspaceId: 'ws_1' }), searchParams: Promise.resolve({}) }));
     expect(screen.queryByText(/Customer erased/)).toBeNull();
+  });
+
+  it('trims the search, clamps a bad page to 1, and says search is email-only', async () => {
+    apiFetch.mockResolvedValueOnce({ customers: [{ canonicalCustomerId: 'c1', email: 'jane@example.com', firstName: null, lastName: null }], page: 1, limit: 20, hasMore: false });
+
+    render(await CustomersPage({ params: Promise.resolve({ workspaceId: 'ws_1' }), searchParams: Promise.resolve({ search: '  jane  ', page: '-3' }) }));
+
+    const url = apiFetch.mock.calls[0]?.[0] as string;
+    expect(url).toContain('page=1');
+    expect(url).toContain('search=jane');
+    expect(url).not.toContain('%20');
+    expect(screen.getByText('Search matches email addresses only.')).toBeTruthy();
+    expect(screen.getByText(/Results for/).textContent).toContain('jane');
+    expect(screen.getByRole('link', { name: 'Clear search' })).toBeTruthy();
+  });
+
+  it('on a page past the end, offers a way back instead of claiming there are no customers', async () => {
+    apiFetch.mockResolvedValueOnce({ customers: [], page: 9, limit: 20, hasMore: false });
+
+    render(await CustomersPage({ params: Promise.resolve({ workspaceId: 'ws_1' }), searchParams: Promise.resolve({ page: '9' }) }));
+
+    expect(screen.getByText('No more customers')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Back to first page' }).getAttribute('href')).toContain('page=1');
+    expect(screen.queryByText(/No customers yet/)).toBeNull();
+  });
+
+  it('offers a retry on a retryable API failure', async () => {
+    apiFetch.mockRejectedValueOnce(new ApiError(503, 'UNAVAILABLE', 'Service unavailable.'));
+    render(await CustomersPage({ params: Promise.resolve({ workspaceId: 'ws_1' }), searchParams: Promise.resolve({}) }));
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
   });
 });
