@@ -48,57 +48,71 @@ export default async function KnowledgePage(props: {
       <PageHeader title="Knowledge & Policies" description="Merchant Knowledge & Policy Store — what BRAYN's analyst knows about how your business works." />
 
       <PageBody>
-        <div className={canManage ? 'grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_400px]' : ''}>
+        <div className={canManage ? 'grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_400px] [&>:last-child]:xl:sticky [&>:last-child]:xl:top-4' : ''}>
           <section>
             <SectionHeader
               title="Entries"
               count={entries.length > 0 ? (type ? `${entries.length} ${type === 'policy' ? (entries.length === 1 ? 'policy' : 'policies') : 'knowledge'}` : `${entries.length - policies} knowledge · ${policies} polic${policies === 1 ? 'y' : 'ies'}`) : undefined}
             />
-            <nav aria-label="Filter entries by type" className="mt-3 flex flex-wrap gap-2">
+            <nav aria-label="Filter entries by type" className="mt-3 inline-flex rounded-xl bg-subtle p-1 ring-1 ring-inset ring-border">
               {([[undefined, 'All'], ['knowledge', 'Knowledge'], ['policy', 'Policies']] as const).map(([value, label]) => (
                 <Link
                   key={label}
                   href={value ? `?type=${value}` : '?'}
                   aria-current={type === value ? 'page' : undefined}
-                  className={`inline-flex min-h-9 items-center rounded-lg border px-3 text-[13px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus ${type === value ? 'border-border-strong bg-subtle font-medium text-foreground' : 'border-border text-muted-foreground hover:bg-subtle hover:text-foreground'}`}
+                  className={`inline-flex min-h-8 items-center rounded-lg px-3.5 text-[13px] transition duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus max-md:min-h-11 ${type === value ? 'bg-surface font-medium text-foreground shadow-panel' : 'text-muted-foreground hover:text-foreground'}`}
                 >
                   {label}
                 </Link>
               ))}
             </nav>
-            <div className="mt-3 overflow-hidden rounded-xl border border-border bg-surface shadow-panel">
-              {entries.length === 0 ? (
+            {entries.length === 0 ? (
+              <div className="mt-4 overflow-hidden rounded-xl border border-border bg-surface shadow-panel">
                 <EmptyState
                   title="Nothing here yet"
                   message={`No ${type === 'policy' ? 'policy' : type === 'knowledge' ? 'knowledge' : 'knowledge or policy'} entries yet${canManage ? ' — add one to give BRAYN context about your business.' : '.'}`}
                 />
-              ) : (
-                <ul className="divide-y divide-border">
-                  {entries.map((entry) => (
-                    <li key={entry.id}>
-                      <Link
-                        href={`/workspace/${workspaceId}/knowledge/${entry.id}`}
-                        className="flex items-start justify-between gap-4 px-4 py-3 transition-colors hover:bg-subtle/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus"
-                      >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <p className="truncate text-[13px] font-medium text-foreground">{entry.title}</p>
-                            <StatusBadge tone={typeTone[entry.type]} className="shrink-0 capitalize">
-                              {entry.type}
-                            </StatusBadge>
-                          </div>
-                          <p className="mt-0.5 line-clamp-1 text-[13px] text-muted-foreground">{entry.content}</p>
-                        </div>
-                        <div className="shrink-0 text-right text-xs text-muted-foreground">
-                          <p className="tabular-nums">v{entry.version}</p>
-                          <p title={formatDateTime(entry.updatedAt)}>{formatRelative(entry.updatedAt)}</p>
-                        </div>
-                      </Link>
-                    </li>
+              </div>
+            ) : (
+              <div className="mt-5 space-y-7">
+                {/* Unfiltered, policies (rules BRAYN must respect) read before the background knowledge. */}
+                {[
+                  { label: 'Policies', items: entries.filter((entry) => entry.type === 'policy') },
+                  { label: 'Knowledge', items: entries.filter((entry) => entry.type === 'knowledge') },
+                ]
+                  .filter((group) => group.items.length > 0)
+                  .map((group) => (
+                    <div key={group.label}>
+                      {!type && policies > 0 && policies < entries.length && (
+                        <h3 className="mb-2.5 text-[11px] font-medium uppercase tracking-[0.08em] text-muted-foreground">{group.label}</h3>
+                      )}
+                      <ul className="space-y-3">
+                        {group.items.map((entry) => (
+                          <li key={entry.id}>
+                            <Link
+                              href={`/workspace/${workspaceId}/knowledge/${entry.id}`}
+                              className="group block rounded-xl border border-border bg-surface px-5 py-4 shadow-panel transition duration-150 hover:border-border-strong hover:bg-subtle/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                            >
+                              <div className="flex items-start justify-between gap-3">
+                                <p className="min-w-0 font-display text-[18px] font-medium leading-6 text-foreground [overflow-wrap:anywhere]">{entry.title}</p>
+                                <StatusBadge tone={typeTone[entry.type]} className="mt-0.5 shrink-0 capitalize">
+                                  {entry.type}
+                                </StatusBadge>
+                              </div>
+                              <p className="mt-1.5 line-clamp-2 text-[13px] leading-5 text-muted-foreground">{entry.content}</p>
+                              <p className="mt-3 flex items-center gap-2 text-xs text-muted-foreground">
+                                <span className="tabular-nums">v{entry.version}</span>
+                                <span aria-hidden>·</span>
+                                <span title={formatDateTime(entry.updatedAt)}>Updated {formatRelative(entry.updatedAt)}</span>
+                              </p>
+                            </Link>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
                   ))}
-                </ul>
-              )}
-            </div>
+              </div>
+            )}
           </section>
 
           {canManage && (
