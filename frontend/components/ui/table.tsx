@@ -13,7 +13,7 @@ export function Table({ className, ...props }: TableHTMLAttributes<HTMLTableElem
 export function TableHead({ className, ...props }: HTMLAttributes<HTMLTableSectionElement>) {
   return (
     <thead
-      className={cn('border-b border-border bg-subtle text-xs text-muted-foreground', className)}
+      className={cn('border-b border-border bg-subtle text-[11px] uppercase tracking-[0.06em] text-muted-foreground', className)}
       {...props}
     />
   );

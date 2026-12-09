@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { Inter } from 'next/font/google';
+import { Inter, Newsreader } from 'next/font/google';
 import { cookies } from 'next/headers';
 import { ClerkProvider } from '@clerk/nextjs';
 import { ThemeProvider } from '@/components/theme';
@@ -8,6 +8,8 @@ import { parseTheme, THEME_COOKIE } from '@/lib/theme';
 import './globals.css';
 
 const inter = Inter({ subsets: ['latin'], variable: '--font-inter' });
+// Display serif for page titles only; data, tables and body stay Inter.
+const display = Newsreader({ subsets: ['latin'], variable: '--font-display', weight: ['400', '500'], display: 'swap' });
 
 export const metadata: Metadata = {
   title: 'BRAYN',
@@ -18,7 +20,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   const theme = parseTheme((await cookies()).get(THEME_COOKIE)?.value);
   return (
     <ClerkProvider appearance={clerkAppearance}>
-      <html lang="en" className={inter.variable} data-theme={theme}>
+      <html lang="en" className={`${inter.variable} ${display.variable}`} data-theme={theme}>
         <body className="font-sans">
           <ThemeProvider initial={theme}>{children}</ThemeProvider>
         </body>

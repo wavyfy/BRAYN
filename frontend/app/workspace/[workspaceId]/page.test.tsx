@@ -52,7 +52,7 @@ describe('WorkspacePage (executive dashboard)', () => {
     expect(screen.getByText('Order value')).toBeTruthy();
     expect(screen.getByText('1,234,567.50')).toBeTruthy();
     expect(screen.getByText(/Currency is not recorded/)).toBeTruthy();
-    expect(screen.getByText('1 urgent opportunity open (1 high).')).toBeTruthy();
+    expect(screen.getAllByText('1 urgent opportunity open (1 high).').length).toBeGreaterThan(0);
     expect(screen.getByRole('list', { name: 'Open opportunities by priority' })).toBeTruthy();
     expect(screen.getByText('1 connected')).toBeTruthy();
   });
@@ -71,7 +71,7 @@ describe('WorkspacePage (executive dashboard)', () => {
     render(await open());
 
     expect(screen.queryByRole('link', { name: /Review customers/ })).toBeNull();
-    expect(screen.getByText('1 urgent opportunity open (1 high).')).toBeTruthy();
+    expect(screen.getAllByText('1 urgent opportunity open (1 high).').length).toBeGreaterThan(0);
   });
 
   it('renders the inline error state when the workspace cannot be loaded', async () => {

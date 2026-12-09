@@ -5,7 +5,7 @@ const cookie = vi.hoisted(() => ({ value: undefined as string | undefined }));
 vi.mock('next/headers', () => ({
   cookies: async () => ({ get: (name: string) => (name === 'brayn-theme' && cookie.value !== undefined ? { value: cookie.value } : undefined) }),
 }));
-vi.mock('next/font/google', () => ({ Inter: () => ({ variable: 'inter' }) }));
+vi.mock('next/font/google', () => ({ Inter: () => ({ variable: 'inter' }), Newsreader: () => ({ variable: 'display' }) }));
 vi.mock('@clerk/nextjs', () => ({ ClerkProvider: ({ children }: { children: unknown }) => children }));
 vi.mock('./globals.css', () => ({}));
 

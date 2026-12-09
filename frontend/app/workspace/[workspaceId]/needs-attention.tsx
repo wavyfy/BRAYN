@@ -37,8 +37,8 @@ export function NeedsAttention({
           className="py-8"
         />
       ) : (
-        <ul className="mt-3 divide-y divide-border">
-          {insights.map((insight) => {
+        <ol className="mt-3 divide-y divide-border">
+          {insights.map((insight, index) => {
             const href =
               insight.target === 'integrations'
                 ? `/workspace/${workspaceId}/integrations`
@@ -48,9 +48,12 @@ export function NeedsAttention({
             return (
               <li
                 key={insight.id}
-                className="flex items-center justify-between gap-3 py-2.5 text-[13px]"
+                className="flex items-center justify-between gap-3 py-3 text-[13px]"
               >
-                <StatusDot tone={insight.tone} className="min-w-0 text-foreground">
+                <span aria-hidden className="w-4 shrink-0 text-xs tabular-nums text-muted-foreground">
+                  {index + 1}
+                </span>
+                <StatusDot tone={insight.tone} className="min-w-0 flex-1 text-foreground">
                   {insight.text}
                 </StatusDot>
                 {href && (
@@ -65,7 +68,7 @@ export function NeedsAttention({
               </li>
             );
           })}
-        </ul>
+        </ol>
       )}
     </Card>
   );

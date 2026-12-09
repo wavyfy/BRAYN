@@ -37,7 +37,7 @@ function BraynMark() {
   return (
     <span
       aria-hidden
-      className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-primary text-[12px] font-bold leading-none text-primary-foreground"
+      className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-ink font-display text-[16px] font-medium leading-none text-ink-foreground shadow-panel"
     >
       B
     </span>
@@ -78,7 +78,7 @@ function WorkspaceSwitcher({
         ref.current.querySelector('summary')?.focus();
       }}
     >
-      <summary className="flex cursor-pointer list-none items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors hover:bg-foreground/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus [&::-webkit-details-marker]:hidden">
+      <summary className="flex cursor-pointer list-none items-center gap-2.5 rounded-lg border border-border bg-surface px-2.5 py-2 shadow-panel transition-colors hover:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus [&::-webkit-details-marker]:hidden">
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13px] font-semibold text-foreground">
             {current?.name ?? 'Workspace'}
@@ -160,7 +160,7 @@ function NavGroups({
         <div key={group.label}>
           <p
             className={cn(
-              'px-2 pb-1 text-xs font-medium text-muted-foreground',
+              'px-2 pb-1.5 text-[11px] font-medium uppercase tracking-[0.06em] text-muted-foreground',
               collapsed && 'sr-only',
             )}
           >
@@ -177,11 +177,11 @@ function NavGroups({
                     onClick={onNavigate}
                     aria-current={active ? 'page' : undefined}
                     className={cn(
-                      'group flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-[13px] font-medium transition-colors duration-150 max-md:min-h-11',
+                      'group relative flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium transition-colors duration-150 max-md:min-h-11',
                       collapsed && 'justify-center',
                       'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus',
                       active
-                        ? 'bg-surface text-foreground shadow-panel ring-1 ring-border'
+                        ? 'bg-surface text-foreground shadow-panel ring-1 ring-border before:absolute before:inset-y-2 before:left-0 before:w-0.5 before:rounded-full before:bg-accent'
                         : 'text-foreground/65 hover:bg-foreground/[0.04] hover:text-foreground',
                     )}
                   >
@@ -299,7 +299,7 @@ export function WorkspaceShell({
           >
             <BraynMark />
             {!collapsed && (
-              <span className="text-[15px] font-semibold tracking-tight text-foreground">
+              <span className="font-display text-[19px] font-medium tracking-[0.04em] text-foreground">
                 BRAYN
               </span>
             )}
@@ -372,7 +372,7 @@ export function WorkspaceShell({
           >
             <MenuIcon className="h-5 w-5" />
           </button>
-          <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-foreground">
+          <span className="min-w-0 flex-1 truncate font-display text-[16px] font-medium text-foreground">
             {current?.name ?? 'Workspace'}
           </span>
           <AccountMenu placeholderClassName="h-7 w-7" />
@@ -435,7 +435,7 @@ export function WorkspaceShell({
         <div
           id="main-content"
           tabIndex={-1}
-          className="min-h-[calc(100vh-1rem)] overflow-hidden bg-canvas md:rounded-xl md:border md:border-border md:shadow-raised"
+          className="min-h-[calc(100vh-1rem)] overflow-clip bg-canvas md:rounded-2xl md:border md:border-border md:shadow-raised"
         >
           {children}
         </div>

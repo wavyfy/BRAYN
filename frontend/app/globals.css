@@ -12,6 +12,7 @@
  * - surface: page headers and raised panels
  * - subtle: recessed fills (inset rows, input wells, table headers)
  * - border: decorative hairline; control: the edge of inputs and checkboxes (3:1)
+ * - ink: the one signature surface per screen (brand mark, briefing bands) with its own text colours
  * - accent: BRAYN brand teal — brand mark, active nav, focus, AI analysis
  *   rule only. Status/priority/risk use the semantic colors, never accent.
  *
@@ -36,6 +37,9 @@
     --primary-foreground: 255 255 255;
     --accent: 15 118 110;
     --accent-foreground: 255 255 255;
+    --ink: 24 33 32;
+    --ink-foreground: 244 242 238;
+    --ink-muted: 176 186 182;
     --success: 4 120 87;
     --warning: 180 83 9;
     --danger: 185 48 48;
@@ -61,6 +65,9 @@
     --primary-foreground: 18 18 20;
     --accent: 45 212 191;
     --accent-foreground: 8 28 25;
+    --ink: 17 48 45;
+    --ink-foreground: 237 235 232;
+    --ink-muted: 164 190 184;
     --success: 74 202 138;
     --warning: 240 170 72;
     --danger: 248 124 124;
@@ -87,6 +94,9 @@
       --primary-foreground: 18 18 20;
       --accent: 45 212 191;
       --accent-foreground: 8 28 25;
+      --ink: 17 48 45;
+      --ink-foreground: 237 235 232;
+      --ink-muted: 164 190 184;
       --success: 74 202 138;
       --warning: 240 170 72;
       --danger: 248 124 124;

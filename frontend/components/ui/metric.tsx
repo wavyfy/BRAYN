@@ -1,25 +1,48 @@
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 
 /** One figure in a MetricStrip: small label, large tabular value, optional context. The value and hint wrap rather than truncate: a clipped amount would silently hide digits. */
+/** A long figure drops a size and may only wrap after a thousands comma, so its digits are never split mid-group. `<wbr>` adds no text, so the value still reads and copies exactly. */
+function breakAfterCommas(value: string): ReactNode {
+  return value.split(',').map((part, index, parts) => (
+    <Fragment key={index}>
+      {part}
+      {index < parts.length - 1 && (
+        <>
+          ,<wbr />
+        </>
+      )}
+    </Fragment>
+  ));
+}
+
 export function Metric({
   label,
   value,
   hint,
   className,
+  compact = false,
 }: {
   label: string;
   value: ReactNode;
   hint?: ReactNode;
   className?: string;
+  /** Secondary figures and words ("19 days ago") sit a size below the lead number so they never wrap into giant text. */
+  compact?: boolean;
 }) {
+  const long = compact || (typeof value === 'string' && value.length > 11);
   return (
-    <div className={cn('min-w-0 px-4 py-3', className)}>
-      <dt className="truncate text-xs font-medium text-muted-foreground">{label}</dt>
-      <dd className="mt-1 text-xl font-semibold tracking-tight tabular-nums text-foreground [overflow-wrap:anywhere]">
-        {value}
+    <div className={cn('min-w-0 px-5 py-4', className)}>
+      <dt className="text-[11px] font-medium uppercase leading-4 tracking-[0.06em] text-muted-foreground">{label}</dt>
+      <dd
+        className={cn(
+          'mt-1.5 font-semibold tracking-[-0.02em] tabular-nums text-foreground [overflow-wrap:anywhere]',
+          long ? 'text-lg leading-6' : 'text-[26px] leading-8',
+        )}
+      >
+        {typeof value === 'string' ? breakAfterCommas(value) : value}
       </dd>
-      {hint && <dd className="mt-0.5 text-xs text-muted-foreground">{hint}</dd>}
+      {hint && <dd className="mt-1 text-xs leading-4 text-muted-foreground">{hint}</dd>}
     </div>
   );
 }
