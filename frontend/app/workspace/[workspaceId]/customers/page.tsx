@@ -100,7 +100,7 @@ export default async function CustomersPage(props: {
                   return (
                     <tr key={customer.canonicalCustomerId} className="group relative transition-colors hover:bg-subtle/60">
                       <td className="px-4 py-2.5">
-                        <Link href={href} className="flex items-center gap-3 font-medium text-foreground after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-focus/40">
+                        <Link href={href} className="flex items-center gap-3 font-medium text-foreground after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-focus">
                           <Avatar name={customerName(customer)} size="sm" />
                           <span className="min-w-0 [overflow-wrap:anywhere]">
                             {customerName(customer)}

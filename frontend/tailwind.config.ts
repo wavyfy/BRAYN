@@ -5,7 +5,6 @@ function token(name: string) {
 }
 
 const config: Config = {
-  darkMode: 'class',
   content: ['./app/**/*.{ts,tsx}', './lib/**/*.{ts,tsx}', './components/**/*.{ts,tsx}'],
   theme: {
     extend: {
@@ -19,6 +18,7 @@ const config: Config = {
         'muted-foreground': token('muted-foreground'),
         border: token('border'),
         'border-strong': token('border-strong'),
+        control: token('control'),
         primary: token('primary'),
         'primary-foreground': token('primary-foreground'),
         accent: token('accent'),
@@ -29,10 +29,10 @@ const config: Config = {
         info: token('info'),
         focus: token('focus'),
       },
-      /* Two elevation levels, warm-tinted to match the ink: panels sit just above the canvas; the canvas and popovers float. */
+      /* Two elevation levels: panels sit just above the canvas; the canvas and popovers float. Per theme, in globals.css. */
       boxShadow: {
-        panel: '0 1px 2px 0 rgb(28 25 23 / 0.04)',
-        raised: '0 1px 2px 0 rgb(28 25 23 / 0.04), 0 4px 12px -4px rgb(28 25 23 / 0.06)',
+        panel: 'var(--shadow-panel)',
+        raised: 'var(--shadow-raised)',
       },
       fontFamily: {
         sans: ['var(--font-inter)', 'ui-sans-serif', 'system-ui', 'sans-serif'],

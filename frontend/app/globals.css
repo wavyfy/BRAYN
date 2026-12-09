@@ -3,19 +3,25 @@
 @tailwind utilities;
 
 /*
- * BRAYN design tokens — "ink on warm paper". Values are RGB triplets so
- * Tailwind's `rgb(var(--x) / <alpha-value>)` can apply opacity modifiers
- * (e.g. `bg-success/10`).
+ * BRAYN design tokens — "ink on warm paper", light and dark. Colour values are RGB triplets so
+ * Tailwind's `rgb(var(--x) / <alpha-value>)` can apply opacity modifiers (e.g. `bg-success/10`).
+ * Components use tokens only, never raw colours. Contrast is checked by lib/design-tokens.spec.ts.
  *
- * - background: the warm-grey app canvas the sidebar sits on
- * - canvas: the page body inside the workspace frame — one step off white so panels lift
+ * - background: the app canvas the sidebar sits on
+ * - canvas: the page body inside the workspace frame — one step off the surface so panels lift
  * - surface: page headers and raised panels
  * - subtle: recessed fills (inset rows, input wells, table headers)
+ * - border: decorative hairline; control: the edge of inputs and checkboxes (3:1)
  * - accent: BRAYN brand teal — brand mark, active nav, focus, AI analysis
  *   rule only. Status/priority/risk use the semantic colors, never accent.
+ *
+ * Theme: <html data-theme="light|dark|system">, set by the server from a cookie. With `system`, or no
+ * attribute (global-error.tsx), the media query below follows the operating system, so no script runs
+ * before paint and server and client markup always match. The two dark blocks must stay identical.
  */
 @layer base {
   :root {
+    color-scheme: light;
     --background: 241 240 237;
     --surface: 255 255 255;
     --canvas: 248 247 245;
@@ -25,15 +31,74 @@
     --muted-foreground: 104 99 93;
     --border: 232 229 224;
     --border-strong: 214 210 204;
+    --control: 138 132 124;
     --primary: 28 25 23;
     --primary-foreground: 255 255 255;
     --accent: 15 118 110;
     --accent-foreground: 255 255 255;
     --success: 4 120 87;
     --warning: 180 83 9;
-    --danger: 196 55 55;
+    --danger: 185 48 48;
     --info: 3 105 161;
     --focus: 15 118 110;
+    --shadow-panel: 0 1px 2px 0 rgb(28 25 23 / 0.04);
+    --shadow-raised: 0 1px 2px 0 rgb(28 25 23 / 0.04), 0 4px 12px -4px rgb(28 25 23 / 0.06);
+  }
+
+  :root[data-theme='dark'] {
+    color-scheme: dark;
+    --background: 12 12 14;
+    --surface: 28 28 30;
+    --canvas: 18 18 20;
+    --surface-elevated: 36 36 39;
+    --subtle: 38 38 41;
+    --foreground: 237 235 232;
+    --muted-foreground: 166 161 154;
+    --border: 48 48 52;
+    --border-strong: 68 68 74;
+    --control: 112 112 120;
+    --primary: 237 235 232;
+    --primary-foreground: 18 18 20;
+    --accent: 45 212 191;
+    --accent-foreground: 8 28 25;
+    --success: 74 202 138;
+    --warning: 240 170 72;
+    --danger: 248 124 124;
+    --info: 96 181 235;
+    --focus: 94 234 212;
+    --shadow-panel: 0 1px 2px 0 rgb(0 0 0 / 0.4);
+    --shadow-raised: 0 1px 2px 0 rgb(0 0 0 / 0.4), 0 8px 20px -6px rgb(0 0 0 / 0.55);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme='light']) {
+      color-scheme: dark;
+      --background: 12 12 14;
+      --surface: 28 28 30;
+      --canvas: 18 18 20;
+      --surface-elevated: 36 36 39;
+      --subtle: 38 38 41;
+      --foreground: 237 235 232;
+      --muted-foreground: 166 161 154;
+      --border: 48 48 52;
+      --border-strong: 68 68 74;
+      --control: 112 112 120;
+      --primary: 237 235 232;
+      --primary-foreground: 18 18 20;
+      --accent: 45 212 191;
+      --accent-foreground: 8 28 25;
+      --success: 74 202 138;
+      --warning: 240 170 72;
+      --danger: 248 124 124;
+      --info: 96 181 235;
+      --focus: 94 234 212;
+      --shadow-panel: 0 1px 2px 0 rgb(0 0 0 / 0.4);
+      --shadow-raised: 0 1px 2px 0 rgb(0 0 0 / 0.4), 0 8px 20px -6px rgb(0 0 0 / 0.55);
+    }
+  }
+
+  html {
+    line-height: 1.45;
   }
 
   body {

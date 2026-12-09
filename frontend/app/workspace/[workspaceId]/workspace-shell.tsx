@@ -3,9 +3,10 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef, type ComponentType, type SVGProps } from 'react';
-import { UserButton } from '@clerk/nextjs';
+import { AccountMenu } from '@/components/account-menu';
 import { cn } from '@/lib/utils';
 import { canViewAutomations, canViewCustomers } from '@/lib/access';
+import { ThemeToggle } from '@/components/theme';
 import {
   AutomationsIcon,
   CheckIcon,
@@ -56,7 +57,7 @@ function WorkspaceSwitcher({ current, workspaces }: { current: WorkspaceSummary 
         ref.current.querySelector('summary')?.focus();
       }}
     >
-      <summary className="flex cursor-pointer list-none items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors hover:bg-foreground/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/40 [&::-webkit-details-marker]:hidden">
+      <summary className="flex cursor-pointer list-none items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors hover:bg-foreground/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus [&::-webkit-details-marker]:hidden">
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13px] font-semibold text-foreground">{current?.name ?? 'Workspace'}</span>
           {current?.role && <span className="block text-xs capitalize text-muted-foreground">{current.role}</span>}
@@ -161,7 +162,7 @@ export function WorkspaceShell({
                         aria-current={active ? 'page' : undefined}
                         className={cn(
                           'group flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-[13px] font-medium transition-colors duration-150',
-                          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/40',
+                          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus',
                           active
                             ? 'bg-surface text-foreground shadow-panel ring-1 ring-border'
                             : 'text-foreground/65 hover:bg-foreground/[0.04] hover:text-foreground',
@@ -178,8 +179,11 @@ export function WorkspaceShell({
           ))}
         </nav>
 
+        <ThemeToggle className="mt-3 px-2" />
+
         <div className="mt-3 min-w-0 overflow-hidden border-t border-border px-2 pt-3">
-          <UserButton
+          <AccountMenu
+            placeholderClassName="h-8 w-full"
             showName
             appearance={{
               elements: {
@@ -203,7 +207,7 @@ export function WorkspaceShell({
             <div className="min-w-0 flex-1">
               <WorkspaceSwitcher current={current} workspaces={workspaces} />
             </div>
-            <UserButton />
+            <AccountMenu placeholderClassName="h-7 w-7" />
           </div>
           <nav aria-label="Workspace" className="grid grid-cols-3 gap-1 px-3 pb-2">
             {groups.flatMap((group) => group.items).map((item) => (
@@ -220,6 +224,7 @@ export function WorkspaceShell({
               </Link>
             ))}
           </nav>
+          <ThemeToggle className="justify-end px-3 pb-2" />
         </div>
 
         <div id="main-content" tabIndex={-1} className="min-h-[calc(100vh-1rem)] overflow-hidden bg-canvas md:rounded-xl md:border md:border-border md:shadow-raised">{children}</div>

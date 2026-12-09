@@ -61,7 +61,7 @@ export default async function KnowledgePage({ params }: { params: Promise<{ work
                     <li key={entry.id}>
                       <Link
                         href={`/workspace/${workspaceId}/knowledge/${entry.id}`}
-                        className="flex items-start justify-between gap-4 px-4 py-3 transition-colors hover:bg-subtle/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/40"
+                        className="flex items-start justify-between gap-4 px-4 py-3 transition-colors hover:bg-subtle/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus"
                       >
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">

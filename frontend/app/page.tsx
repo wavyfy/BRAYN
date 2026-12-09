@@ -1,9 +1,10 @@
 import Link from 'next/link';
-import { UserButton } from '@clerk/nextjs';
+import { AccountMenu } from '@/components/account-menu';
 import { apiFetch, ApiError } from '@/lib/api';
 import { CreateWorkspaceForm } from './create-workspace-form';
 import { RoleBadge } from '@/components/ui/badge';
 import { ApiErrorState } from '@/components/api-error-state';
+import { ThemeToggle } from '@/components/theme';
 import { ChevronRightIcon } from '@/components/ui/icons';
 
 type WorkspaceSummary = { id: string; name: string; role: string };
@@ -29,7 +30,10 @@ export default async function HomePage() {
           </span>
           <span className="text-[15px] font-semibold tracking-tight text-foreground">BRAYN</span>
         </span>
-        <UserButton />
+        <div className="flex items-center gap-3">
+          <ThemeToggle />
+          <AccountMenu placeholderClassName="h-7 w-7" />
+        </div>
       </div>
 
       <div className="mx-auto w-full max-w-md flex-1 px-6 pb-16 pt-[12vh]">
@@ -48,7 +52,7 @@ export default async function HomePage() {
               <li key={workspace.id}>
                 <Link
                   href={`/workspace/${workspace.id}`}
-                  className="group flex items-center gap-3 px-4 py-3 transition-colors hover:bg-subtle/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/40"
+                  className="group flex items-center gap-3 px-4 py-3 transition-colors hover:bg-subtle/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus"
                 >
                   <span aria-hidden className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-subtle text-xs font-semibold text-foreground/70 ring-1 ring-inset ring-border">
                     {workspace.name.charAt(0).toUpperCase()}
