@@ -51,7 +51,7 @@ export default async function AutomationsPage({ params }: { params: Promise<{ wo
                     <li key={automation.id}>
                       <Link
                         href={`/workspace/${workspaceId}/automations/${automation.id}`}
-                        className="group flex items-center gap-4 px-4 py-3 transition-colors hover:bg-subtle/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/40"
+                        className="group flex items-center gap-4 px-4 py-3 transition-colors hover:bg-subtle/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus"
                       >
                         <div className="min-w-0 flex-1">
                           <p className="truncate text-[13px] font-medium text-foreground">{automation.name}</p>

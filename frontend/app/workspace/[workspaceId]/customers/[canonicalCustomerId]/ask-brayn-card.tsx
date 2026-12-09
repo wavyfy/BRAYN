@@ -124,7 +124,7 @@ export function AskBraynCard({
           <Label htmlFor="ask-brayn-question" className="sr-only">
             Ask a question about this customer
           </Label>
-          <div className="rounded-xl border border-border bg-surface shadow-[inset_0_1px_2px_rgb(28_25_23/0.05)] transition-colors focus-within:border-accent focus-within:ring-2 focus-within:ring-focus/15 hover:border-border-strong">
+          <div className="rounded-xl border border-control bg-surface transition-colors focus-within:border-focus focus-within:ring-2 focus-within:ring-focus hover:border-muted-foreground">
             <Textarea
               ref={questionRef}
               id="ask-brayn-question"
@@ -163,7 +163,7 @@ export function AskBraynCard({
                   setQuestion(example);
                   questionRef.current?.focus();
                 }}
-                className="cursor-pointer rounded-lg border border-border px-2.5 py-1 text-left text-xs text-foreground/75 transition-colors hover:border-border-strong hover:bg-subtle hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/40"
+                className="cursor-pointer rounded-lg border border-border px-2.5 py-1 text-left text-xs text-foreground/75 transition-colors hover:border-border-strong hover:bg-subtle hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
               >
                 {example}
               </button>
