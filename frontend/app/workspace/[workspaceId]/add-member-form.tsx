@@ -10,7 +10,14 @@ import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
 import { ErrorText } from '@/components/ui/alert';
 
-export function AddMemberForm({ workspaceId }: { workspaceId: string }) {
+/** Only an owner may grant the owner role (backend `assertMayChangeOwnership`), so an admin is not offered it. */
+export function AddMemberForm({
+  workspaceId,
+  callerRole,
+}: {
+  workspaceId: string;
+  callerRole: string | undefined;
+}) {
   const [userId, setUserId] = useState('');
   const [role, setRole] = useState<(typeof workspaceRoles)[number]>('support');
   const [pending, setPending] = useState(false);
@@ -35,7 +42,12 @@ export function AddMemberForm({ workspaceId }: { workspaceId: string }) {
         }
       }}
     >
-      <p className="text-sm font-medium text-foreground">Add member</p>
+      <div>
+        <p className="text-sm font-medium text-foreground">Add member</p>
+        <p className="mt-0.5 text-xs text-muted-foreground">
+          Adds an existing BRAYN user by their user ID. Email invitations are not available yet.
+        </p>
+      </div>
       <div className="flex flex-wrap items-end gap-3">
         <div className="min-w-0 flex-1 space-y-1.5">
           <Label htmlFor="member-user-id">BRAYN user ID</Label>
@@ -54,11 +66,13 @@ export function AddMemberForm({ workspaceId }: { workspaceId: string }) {
             value={role}
             onChange={(e) => setRole(e.target.value as (typeof workspaceRoles)[number])}
           >
-            {workspaceRoles.map((r) => (
-              <option key={r} value={r}>
-                {r}
-              </option>
-            ))}
+            {workspaceRoles
+              .filter((r) => r !== 'owner' || callerRole === 'owner')
+              .map((r) => (
+                <option key={r} value={r}>
+                  {r}
+                </option>
+              ))}
           </Select>
         </div>
         <Button type="submit" disabled={pending}>

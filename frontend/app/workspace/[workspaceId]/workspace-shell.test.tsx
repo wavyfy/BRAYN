@@ -13,7 +13,7 @@ const renderAs = (role: string) =>
       <p>page</p>
     </WorkspaceShell>,
   );
-const always = ['Dashboard', 'Knowledge', 'Integrations'];
+const always = ['Dashboard', 'Knowledge', 'Integrations', 'Settings'];
 
 describe('WorkspaceShell', () => {
   afterEach(() => {
