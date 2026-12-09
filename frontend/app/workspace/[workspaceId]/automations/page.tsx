@@ -6,7 +6,7 @@ import { PageBody, PageHeader } from '@/components/ui/page-header';
 import { StatusDot } from '@/components/ui/status-badge';
 import { EmptyState } from '@/components/ui/empty-state';
 import { SectionHeader } from '@/components/ui/section';
-import { ChevronRightIcon } from '@/components/ui/icons';
+import { AutomationsIcon, ChevronRightIcon } from '@/components/ui/icons';
 import { CreateAutomationForm } from './create-automation-form';
 import { actionLabel, triggerLabel } from './labels';
 
@@ -44,7 +44,7 @@ export default async function AutomationsPage({ params }: { params: Promise<{ wo
             <SectionHeader title="All automations" count={automations.length > 0 ? `${enabledCount} of ${automations.length} enabled` : undefined} />
             {automations.length === 0 ? (
               <div className="mt-3 overflow-hidden rounded-xl border border-border bg-surface shadow-panel">
-                <EmptyState title="No automations yet" message={canManage ? 'Create one to act on new opportunities or health changes automatically.' : 'No automations have been set up in this workspace.'} />
+                <EmptyState icon={<AutomationsIcon />} title="No automations yet" message={canManage ? 'Create one to act on new opportunities or health changes automatically.' : 'No automations have been set up in this workspace.'} />
               </div>
             ) : (
               <div className="mt-3 space-y-6">
@@ -64,7 +64,7 @@ export default async function AutomationsPage({ params }: { params: Promise<{ wo
                           <li key={automation.id}>
                             <Link
                               href={`/workspace/${workspaceId}/automations/${automation.id}`}
-                              className="group relative flex items-start gap-4 overflow-hidden rounded-xl border border-border bg-surface py-4 pl-5 pr-4 shadow-panel transition duration-150 hover:border-border-strong hover:bg-subtle/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                              className="group relative flex items-start gap-4 overflow-hidden rounded-xl border border-border bg-surface py-4 pl-5 pr-4 shadow-panel transition duration-150 hover:border-accent/40 hover:bg-accent-soft/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                             >
                               <span aria-hidden className={`absolute inset-y-0 left-0 w-1 ${automation.enabled ? 'bg-accent' : 'bg-border-strong'}`} />
                               <div className="min-w-0 flex-1">

@@ -304,7 +304,7 @@ describe('CustomerDetailPage — Revenue opportunities & risk (Phase 6)', () => 
     await renderWith({ opportunities: [opportunity({})] });
 
     expect(screen.getByText('Suggested action')).toBeTruthy();
-    expect(screen.getByText('28.00')).toBeTruthy();
+    expect(screen.getByText('₹28.00')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Generate recommendations' })).toBeTruthy();
   });
 

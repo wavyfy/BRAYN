@@ -50,7 +50,7 @@ export function WooCommerceWebhookSetup({ workspaceId, settings }: { workspaceId
       <Button
         size="sm"
         variant="secondary"
-        disabled={pending}
+        loading={pending}
         onClick={async () => {
           if (settings.secretConfigured && !(await confirm({ title: 'Generate a new webhook secret?', message: 'The current secret stops working immediately — update it in every WooCommerce webhook.', confirmLabel: 'Generate new secret', tone: 'danger' }))) {
             return;

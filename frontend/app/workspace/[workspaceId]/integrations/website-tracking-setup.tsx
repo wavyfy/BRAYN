@@ -33,7 +33,7 @@ export function WebsiteTrackingConnect({ workspaceId }: { workspaceId: string })
     <div className="space-y-3">
       <p className="text-[13px] text-muted-foreground">Capture page views and storefront activity with BRAYN&apos;s own tracking script — no third-party analytics app needed.</p>
       <Button
-        disabled={pending}
+        loading={pending}
         onClick={async () => {
           setPending(true);
           setError(null);

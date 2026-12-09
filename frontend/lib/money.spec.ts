@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { formatAmount } from './money';
+import { formatAmount, formatMoney } from './money';
+
+describe('formatMoney', () => {
+  it('prefixes the display symbol, keeps the sign outside it, and leaves dashes and non-numbers alone', () => {
+    expect(formatMoney('1200')).toBe('₹1,200');
+    expect(formatMoney('-45.2')).toBe('-₹45.20');
+    expect(formatMoney(null)).toBe('—');
+    expect(formatMoney('USD 12')).toBe('USD 12');
+  });
+});
 
 describe('formatAmount', () => {
   it.each([

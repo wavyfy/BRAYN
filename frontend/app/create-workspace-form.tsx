@@ -41,7 +41,7 @@ export function CreateWorkspaceForm() {
           required
         />
       </div>
-      <Button type="submit" disabled={pending} className="w-full">
+      <Button type="submit" loading={pending} className="w-full">
         {pending ? 'Creating…' : 'Create workspace'}
       </Button>
       {error && <ErrorText>{error}</ErrorText>}

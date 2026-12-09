@@ -6,7 +6,7 @@ import { Avatar } from '@/components/ui/avatar';
 import { Metric } from '@/components/ui/metric';
 import { SectionHeader } from '@/components/ui/section';
 import { formatDateTime, formatRelative, providerLabel } from '@/lib/format';
-import { formatAmount } from '@/lib/money';
+import { formatMoney } from '@/lib/money';
 import { RecalculateHealthButton } from './recalculate-health-button';
 import { DetectOpportunitiesButton } from './detect-opportunities-button';
 import { GenerateRecommendationsButton } from './generate-recommendations-button';
@@ -124,56 +124,56 @@ export default async function CustomerDetailPage({
 
   return (
     <main>
-      {/* Identity. No back-link: the workspace shell's Customers nav item already provides that. */}
-      <header className="px-6 pb-6 pt-8 lg:px-8">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-4">
-          <Avatar name={name} size="lg" />
-          <div className="min-w-0">
-            <h1 className="font-display text-[28px] font-medium leading-9 tracking-[-0.01em] text-foreground [overflow-wrap:anywhere]">{name}</h1>
-            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-muted-foreground">
-              {contact && <span className="[overflow-wrap:anywhere]">{contact}</span>}
-              {customer.sourceCustomers.map((source) => (
-                <StatusBadge key={`${source.provider}:${source.externalId}`} tone="neutral">
-                  {providerLabel(source.provider)}
-                </StatusBadge>
-              ))}
+      {/* Profile card: who the customer is and the five numbers behind them, in one raised surface. No back-link: the shell's Customers item provides it. */}
+      <div className="px-6 pb-6 pt-8 lg:px-8">
+        <header className="mx-auto max-w-[1280px] overflow-hidden rounded-2xl border border-border bg-surface shadow-raised">
+          <div className="flex flex-wrap items-center gap-4 border-b border-border bg-accent-soft/50 px-5 py-5 sm:px-6">
+            <Avatar name={name} size="lg" />
+            <div className="min-w-0">
+              <h1 className="font-display text-[28px] font-medium leading-9 tracking-[-0.01em] text-foreground [overflow-wrap:anywhere]">{name}</h1>
+              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-muted-foreground">
+                {contact && <span className="[overflow-wrap:anywhere]">{contact}</span>}
+                {customer.sourceCustomers.map((source) => (
+                  <StatusBadge key={`${source.provider}:${source.externalId}`} tone="neutral">
+                    {providerLabel(source.provider)}
+                  </StatusBadge>
+                ))}
+              </div>
             </div>
+            {isOwner && (
+              <div className="ml-auto">
+                <EraseCustomerButton workspaceId={workspaceId} canonicalCustomerId={canonicalCustomerId} />
+              </div>
+            )}
           </div>
-          {isOwner && (
-            <div className="ml-auto">
-              <EraseCustomerButton workspaceId={workspaceId} canonicalCustomerId={canonicalCustomerId} />
-            </div>
-          )}
-        </div>
-      </header>
+          <aside aria-label="Customer facts">
+            <dl className="grid grid-cols-2 gap-px bg-border sm:grid-cols-3 lg:grid-cols-5 [&>*]:bg-surface max-sm:[&>*:last-child:nth-child(odd)]:col-span-2">
+              <Metric label="Total spent" value={formatMoney(commerceContext.totalSpent)} />
+              <Metric label="Orders" value={commerceContext.ordersCount} hint={`${commerceContext.ordersLast90Days} in the last 90 days`} />
+              <Metric label="Last order" value={<When value={commerceContext.lastOrderAt} />} compact />
+              <Metric
+                label="Open opportunities"
+                value={opportunitiesResult.ok ? opportunities.length : '—'}
+                hint={recommendationsResult.ok && recommendations.length > 0 ? `${recommendations.length} with a recommendation` : undefined}
+              />
+              <Metric
+                label="Website behaviour"
+                compact
+                value={`${behaviouralContext.eventsCount} event${behaviouralContext.eventsCount === 1 ? '' : 's'}`}
+                hint={
+                  <>
+                    Last active <When value={behaviouralContext.lastActivityAt} />
+                  </>
+                }
+              />
+            </dl>
+          </aside>
+        </header>
+      </div>
 
-      <div className="mx-auto grid max-w-[1440px] grid-cols-1 items-start gap-6 px-6 pb-10 lg:grid-cols-[260px_minmax(0,1fr)] lg:gap-x-8 lg:px-8 2xl:grid-cols-[260px_minmax(0,1fr)_320px]">
-        {/* Facts rail — the numbers behind the customer, as one vertical ledger. */}
-        <aside aria-label="Customer facts" className="min-w-0 lg:sticky lg:top-4 lg:col-start-1 lg:row-span-2 lg:row-start-1 2xl:row-span-1">
-          <dl className="grid grid-cols-2 overflow-hidden rounded-xl border border-border bg-surface shadow-panel lg:grid-cols-1 [&>*]:border-border [&>*:not(:first-child)]:border-t max-lg:[&>*:nth-child(even)]:border-l max-lg:[&>*:nth-child(2)]:border-t-0 max-lg:[&>*:last-child:nth-child(odd)]:col-span-2">
-            <Metric label="Total spent" value={formatAmount(commerceContext.totalSpent)} hint="Currency not recorded" />
-            <Metric label="Orders" value={commerceContext.ordersCount} hint={`${commerceContext.ordersLast90Days} in the last 90 days`} />
-            <Metric label="Last order" value={<When value={commerceContext.lastOrderAt} />} compact />
-            <Metric
-              label="Open opportunities"
-              value={opportunitiesResult.ok ? opportunities.length : '—'}
-              hint={recommendationsResult.ok && recommendations.length > 0 ? `${recommendations.length} with a recommendation` : undefined}
-            />
-            <Metric
-              label="Website behaviour"
-              compact
-              value={`${behaviouralContext.eventsCount} event${behaviouralContext.eventsCount === 1 ? '' : 's'}`}
-              hint={
-                <>
-                  Last active <When value={behaviouralContext.lastActivityAt} />
-                </>
-              }
-            />
-          </dl>
-        </aside>
-
+      <div className="mx-auto grid max-w-[1280px] grid-cols-1 items-start gap-6 px-6 pb-10 lg:grid-cols-[minmax(0,1fr)_360px] lg:gap-8 lg:px-8">
         {/* Centre — what BRAYN found, what to do about it, the journey, and the analyst to ask why. */}
-        <div className="min-w-0 space-y-8 lg:col-start-2 lg:row-start-1">
+        <div className="min-w-0 space-y-8">
           <NextBestAction opportunities={opportunities} recommendations={recommendations} />
 
           <section id="opportunities" className="scroll-mt-4">
@@ -226,7 +226,7 @@ export default async function CustomerDetailPage({
         </div>
 
         {/* Context rail — the customer's current state: summary, risk, memory, preferences. */}
-        <aside aria-label="Customer context" className="min-w-0 space-y-8 lg:col-start-2 lg:row-start-2 2xl:col-start-3 2xl:row-start-1">
+        <aside aria-label="Customer context" className="min-w-0 space-y-6 lg:sticky lg:top-4">
           <section>
             <SectionHeader
               title="Summary"

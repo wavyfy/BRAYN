@@ -4,7 +4,8 @@ import { Card } from '@/components/ui/card';
 import { ApiErrorState } from '@/components/api-error-state';
 import { PageBody, PageHeader } from '@/components/ui/page-header';
 import { StatusBadge, type BadgeTone } from '@/components/ui/status-badge';
-import { CursorIcon, OrderIcon } from '@/components/ui/icons';
+import { CursorIcon, IntegrationsIcon, OrderIcon } from '@/components/ui/icons';
+import { SectionHeader } from '@/components/ui/section';
 import { ConnectForm } from './connect-form';
 import { ShopifyConnect } from './shopify-connect';
 import { IntegrationActions, type ImportRun } from './integration-actions';
@@ -19,6 +20,14 @@ type Integration = {
   lastSyncError: string | null;
 };
 type WorkspaceSummary = { id: string; role: string };
+
+// The card's left rail carries the connection state at a glance; the badge spells it out.
+const statusRail: Record<Integration['status'], string> = {
+  connected: 'border-l-accent',
+  syncing: 'border-l-info',
+  error: 'border-l-danger',
+  disconnected: 'border-l-border-strong',
+};
 
 const statusTone: Record<Integration['status'], BadgeTone> = {
   connected: 'success',
@@ -72,16 +81,14 @@ function ProviderCard({
 
   return (
     // A row, not a tile: identity and state on the left, the controls it unlocks on the right.
-    <Card className="grid grid-cols-1 overflow-hidden lg:grid-cols-[280px_minmax(0,1fr)]">
-      <div className="flex flex-col gap-3 px-5 py-5">
-        <div className="flex min-w-0 items-start gap-3">
-          <span aria-hidden className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-ink font-display text-lg text-ink-foreground">
-            {icon ?? providerLabel.charAt(0)}
-          </span>
-          <div className="min-w-0">
-            <h2 className="text-sm font-semibold text-foreground">{providerLabel}</h2>
-            <p className="mt-0.5 text-[13px] leading-5 text-muted-foreground">{description}</p>
-          </div>
+    <Card className={`overflow-hidden border-l-[3px] ${statusRail[status]}`}>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3 border-b border-border bg-accent-soft/40 px-5 py-4">
+        <span aria-hidden className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-ink font-display text-lg text-ink-foreground shadow-panel">
+          {icon ?? providerLabel.charAt(0)}
+        </span>
+        <div className="min-w-0 flex-1 basis-56">
+          <h2 className="text-[15px] font-semibold text-foreground">{providerLabel}</h2>
+          <p className="mt-0.5 text-[13px] leading-5 text-muted-foreground">{description}</p>
         </div>
         {comingSoon && !isLive ? (
           <StatusBadge tone="neutral" className="w-fit">
@@ -93,7 +100,7 @@ function ProviderCard({
           </StatusBadge>
         )}
       </div>
-      <div className="border-t border-border bg-subtle/40 px-5 py-5 lg:border-l lg:border-t-0">
+      <div className="px-5 py-5">
         {comingSoon && isLive && (
           <p className="mb-3 text-[13px] text-warning">Not yet verified with a real store — existing connection kept as is.</p>
         )}
@@ -196,8 +203,7 @@ export default async function IntegrationsPage(props: {
           </p>
         )}
 
-      <h2 className="text-[11px] font-medium uppercase tracking-[0.08em] text-muted-foreground">Commerce platform</h2>
-      <p className="-mt-2 text-[13px] text-muted-foreground">Choose the platform your store runs on. BRAYN needs one connected store for customer intelligence.</p>
+      <SectionHeader icon={<IntegrationsIcon />} title="Commerce platform" description="Choose the platform your store runs on. BRAYN needs one connected store for customer intelligence." />
       <div className="grid grid-cols-1 gap-4">
         <ProviderCard
           workspaceId={workspaceId}
@@ -236,8 +242,7 @@ export default async function IntegrationsPage(props: {
 
       </div>
 
-      <h2 className="pt-4 text-[11px] font-medium uppercase tracking-[0.08em] text-muted-foreground">Optional</h2>
-      <p className="-mt-2 text-[13px] text-muted-foreground">Extra signals that enrich customer intelligence. None of these is required.</p>
+      <SectionHeader className="pt-6" icon={<CursorIcon />} title="Optional" description="Extra signals that enrich customer intelligence. None of these is required." />
       <div className="grid grid-cols-1 gap-4">
         <ProviderCard
           workspaceId={workspaceId}
@@ -252,24 +257,22 @@ export default async function IntegrationsPage(props: {
           manage={websiteTrackingSettings && <WebsiteTrackingSetup workspaceId={workspaceId} settings={websiteTrackingSettings} />}
         />
 
-        <Card className="grid grid-cols-1 overflow-hidden lg:grid-cols-[280px_minmax(0,1fr)]" aria-label="Checkout provider">
-          <div className="flex flex-col gap-3 px-5 py-5">
-            <div className="flex min-w-0 items-start gap-3">
-              <span aria-hidden className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-ink text-ink-foreground">
-                <OrderIcon width={18} height={18} />
-              </span>
-              <div className="min-w-0">
-                <h2 className="text-sm font-semibold text-foreground">Checkout provider</h2>
-                <p className="mt-0.5 text-[13px] leading-5 text-muted-foreground">
-                  Abandoned-checkout signals from a third-party checkout such as FlexyPe, if your store uses one.
-                </p>
-              </div>
+        <Card className="overflow-hidden border-l-[3px] border-l-border-strong" aria-label="Checkout provider">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-3 border-b border-border bg-accent-soft/40 px-5 py-4">
+            <span aria-hidden className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-ink text-ink-foreground shadow-panel">
+              <OrderIcon width={18} height={18} />
+            </span>
+            <div className="min-w-0 flex-1 basis-56">
+              <h2 className="text-[15px] font-semibold text-foreground">Checkout provider</h2>
+              <p className="mt-0.5 text-[13px] leading-5 text-muted-foreground">
+                Abandoned-checkout signals from a third-party checkout such as FlexyPe, if your store uses one.
+              </p>
             </div>
             <StatusBadge tone="neutral" className="w-fit">
               Coming soon
             </StatusBadge>
           </div>
-          <div className="border-t border-border bg-subtle/40 px-5 py-5 lg:border-l lg:border-t-0">
+          <div className="px-5 py-5">
             <p className="text-[13px] text-muted-foreground">Optional — not needed to use BRAYN with your store. Setup will appear here when available.</p>
           </div>
         </Card>

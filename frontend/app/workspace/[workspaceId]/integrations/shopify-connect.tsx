@@ -83,7 +83,7 @@ export function ShopifyConnect({ workspaceId }: { workspaceId: string }) {
           required
         />
       </div>
-      <Button type="submit" disabled={pending}>
+      <Button type="submit" loading={pending}>
         {pending ? 'Redirecting to Shopify…' : 'Connect Shopify'}
       </Button>
       {error && <ErrorText>{error}</ErrorText>}

@@ -13,6 +13,7 @@
  * - subtle: recessed fills (inset rows, input wells, table headers)
  * - border: decorative hairline; control: the edge of inputs and checkboxes (3:1)
  * - ink: the one signature surface per screen (brand mark, briefing bands) with its own text colours
+ * - primary: the filled-button colour — deep teal on paper, light teal on dark; hover/active state tints come from it
  * - accent: BRAYN brand teal — brand mark, active nav, focus, AI analysis
  *   rule only. Status/priority/risk use the semantic colors, never accent.
  *
@@ -23,56 +24,58 @@
 @layer base {
   :root {
     color-scheme: light;
-    --background: 241 240 237;
+    --background: 212 233 227;
     --surface: 255 255 255;
-    --canvas: 248 247 245;
+    --canvas: 247 251 250;
     --surface-elevated: 255 255 255;
-    --subtle: 246 245 242;
-    --foreground: 28 25 23;
-    --muted-foreground: 104 99 93;
-    --border: 232 229 224;
-    --border-strong: 214 210 204;
-    --control: 138 132 124;
-    --primary: 28 25 23;
+    --subtle: 234 244 241;
+    --foreground: 10 28 26;
+    --muted-foreground: 62 88 83;
+    --border: 204 222 217;
+    --border-strong: 170 197 190;
+    --control: 112 142 134;
+    --primary: 0 84 78;
     --primary-foreground: 255 255 255;
-    --accent: 15 118 110;
+    --accent: 0 106 97;
     --accent-foreground: 255 255 255;
-    --ink: 24 33 32;
-    --ink-foreground: 244 242 238;
-    --ink-muted: 176 186 182;
+    --accent-soft: 198 232 224;
+    --ink: 6 52 48;
+    --ink-foreground: 243 250 248;
+    --ink-muted: 188 214 207;
     --success: 4 120 87;
-    --warning: 180 83 9;
+    --warning: 160 72 6;
     --danger: 185 48 48;
     --info: 3 105 161;
-    --focus: 15 118 110;
+    --focus: 0 106 97;
     --shadow-panel: 0 1px 2px 0 rgb(28 25 23 / 0.04);
     --shadow-raised: 0 1px 2px 0 rgb(28 25 23 / 0.04), 0 4px 12px -4px rgb(28 25 23 / 0.06);
   }
 
   :root[data-theme='dark'] {
     color-scheme: dark;
-    --background: 12 12 14;
-    --surface: 28 28 30;
-    --canvas: 18 18 20;
-    --surface-elevated: 36 36 39;
-    --subtle: 38 38 41;
-    --foreground: 237 235 232;
-    --muted-foreground: 166 161 154;
-    --border: 48 48 52;
-    --border-strong: 68 68 74;
-    --control: 112 112 120;
-    --primary: 237 235 232;
-    --primary-foreground: 18 18 20;
-    --accent: 45 212 191;
-    --accent-foreground: 8 28 25;
-    --ink: 17 48 45;
-    --ink-foreground: 237 235 232;
-    --ink-muted: 164 190 184;
+    --background: 5 15 17;
+    --surface: 16 30 32;
+    --canvas: 10 22 24;
+    --surface-elevated: 23 40 42;
+    --subtle: 23 39 41;
+    --foreground: 232 246 243;
+    --muted-foreground: 150 180 175;
+    --border: 32 54 56;
+    --border-strong: 52 84 86;
+    --control: 98 132 130;
+    --primary: 62 222 198;
+    --primary-foreground: 3 30 27;
+    --accent: 45 226 200;
+    --accent-foreground: 3 30 27;
+    --accent-soft: 13 70 66;
+    --ink: 9 72 66;
+    --ink-foreground: 236 248 245;
+    --ink-muted: 172 210 202;
     --success: 74 202 138;
     --warning: 240 170 72;
     --danger: 248 124 124;
     --info: 96 181 235;
-    --focus: 94 234 212;
+    --focus: 94 240 220;
     --shadow-panel: 0 1px 2px 0 rgb(0 0 0 / 0.4);
     --shadow-raised: 0 1px 2px 0 rgb(0 0 0 / 0.4), 0 8px 20px -6px rgb(0 0 0 / 0.55);
   }
@@ -80,28 +83,29 @@
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme='light']) {
       color-scheme: dark;
-      --background: 12 12 14;
-      --surface: 28 28 30;
-      --canvas: 18 18 20;
-      --surface-elevated: 36 36 39;
-      --subtle: 38 38 41;
-      --foreground: 237 235 232;
-      --muted-foreground: 166 161 154;
-      --border: 48 48 52;
-      --border-strong: 68 68 74;
-      --control: 112 112 120;
-      --primary: 237 235 232;
-      --primary-foreground: 18 18 20;
-      --accent: 45 212 191;
-      --accent-foreground: 8 28 25;
-      --ink: 17 48 45;
-      --ink-foreground: 237 235 232;
-      --ink-muted: 164 190 184;
+      --background: 5 15 17;
+      --surface: 16 30 32;
+      --canvas: 10 22 24;
+      --surface-elevated: 23 40 42;
+      --subtle: 23 39 41;
+      --foreground: 232 246 243;
+      --muted-foreground: 150 180 175;
+      --border: 32 54 56;
+      --border-strong: 52 84 86;
+      --control: 98 132 130;
+      --primary: 62 222 198;
+      --primary-foreground: 3 30 27;
+      --accent: 45 226 200;
+      --accent-foreground: 3 30 27;
+      --accent-soft: 13 70 66;
+      --ink: 9 72 66;
+      --ink-foreground: 236 248 245;
+      --ink-muted: 172 210 202;
       --success: 74 202 138;
       --warning: 240 170 72;
       --danger: 248 124 124;
       --info: 96 181 235;
-      --focus: 94 234 212;
+      --focus: 94 240 220;
       --shadow-panel: 0 1px 2px 0 rgb(0 0 0 / 0.4);
       --shadow-raised: 0 1px 2px 0 rgb(0 0 0 / 0.4), 0 8px 20px -6px rgb(0 0 0 / 0.55);
     }
@@ -122,12 +126,26 @@
     font-variant-numeric: tabular-nums;
   }
 
+  /* Restrained entrance motion for overlays. Reduced motion collapses every duration to ~0 (rule below). */
+  @keyframes brayn-fade { from { opacity: 0; } }
+  @keyframes brayn-pop { from { opacity: 0; transform: translateY(4px) scale(0.985); } }
+  @keyframes brayn-slide-in { from { opacity: 0; transform: translateX(-12px); } }
+  dialog[open] { animation: brayn-pop 160ms ease-out; }
+  dialog[open]::backdrop { animation: brayn-fade 160ms ease-out; }
+  dialog[open].brayn-drawer { animation: brayn-slide-in 200ms ease-out; }
+  details[open] > summary ~ * { animation: brayn-pop 120ms ease-out; }
+
   @media (prefers-reduced-motion: reduce) {
     *,
     *::before,
     *::after {
       animation-duration: 0.01ms !important;
       transition-duration: 0.01ms !important;
+    }
+    /* Looping indicators stop instead of flickering at ~0ms. */
+    .animate-pulse,
+    .animate-spin {
+      animation: none !important;
     }
   }
 }

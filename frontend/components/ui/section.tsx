@@ -7,6 +7,7 @@ export function SectionHeader({
   count,
   description,
   action,
+  icon,
   className,
   as: Heading = 'h2',
 }: {
@@ -14,17 +15,34 @@ export function SectionHeader({
   count?: ReactNode;
   description?: ReactNode;
   action?: ReactNode;
+  /** Optional glyph in a tinted chip, to anchor a major section (e.g. on Settings). */
+  icon?: ReactNode;
   className?: string;
   as?: 'h2' | 'h3';
 }) {
   return (
     <div className={cn('flex flex-wrap items-center justify-between gap-x-3 gap-y-2', className)}>
-      <div className="min-w-0">
+      <div className={cn('flex min-w-0 items-start gap-3')}>
+        {icon && (
+          <span aria-hidden className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent ring-1 ring-inset ring-accent/20">
+            {icon}
+          </span>
+        )}
+        <div className="min-w-0">
         <div className="flex items-baseline gap-2">
           <Heading className="text-sm font-semibold text-foreground">{title}</Heading>
-          {count !== undefined && <span className="text-[13px] tabular-nums text-muted-foreground">{count}</span>}
+          {count !== undefined &&
+            (typeof count === 'number' ? (
+              // A bare number is a tally, not a status: a quiet pill, never a semantic colour.
+              <span className="inline-flex min-w-5 items-center justify-center rounded-full bg-subtle px-1.5 text-xs font-medium tabular-nums leading-5 text-muted-foreground ring-1 ring-inset ring-border">
+                {count}
+              </span>
+            ) : (
+              <span className="text-[13px] tabular-nums text-muted-foreground">{count}</span>
+            ))}
         </div>
         {description && <p className="mt-0.5 text-[13px] text-muted-foreground">{description}</p>}
+        </div>
       </div>
       {action && <div className="flex shrink-0 flex-wrap items-center gap-2">{action}</div>}
     </div>

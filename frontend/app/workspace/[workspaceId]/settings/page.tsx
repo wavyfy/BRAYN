@@ -5,6 +5,8 @@ import { PageBody, PageHeader } from '@/components/ui/page-header';
 import { SectionHeader } from '@/components/ui/section';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { ThemeToggle } from '@/components/theme';
+import { Avatar } from '@/components/ui/avatar';
+import { CustomersIcon, MoonIcon, SettingsIcon } from '@/components/ui/icons';
 import { formatDate } from '@/lib/format';
 import { RenameWorkspaceForm } from '../rename-workspace-form';
 import { MembersCard, type Membership } from '../members-card';
@@ -44,30 +46,16 @@ export default async function SettingsPage(props: { params: Promise<{ workspaceI
       <PageHeader title="Settings" description={workspace.name} />
 
       <PageBody>
-        <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[180px_minmax(0,1fr)] lg:gap-10">
-          {/* Section navigation: anchors to the sections below, sticky beside them on wide screens. */}
-          <nav aria-label="Settings sections" className="flex flex-wrap gap-1 lg:sticky lg:top-4 lg:flex-col">
-            {[
-              ['general', 'General'],
-              ['appearance', 'Appearance'],
-              ['team', 'Team'],
-            ].map(([id, label]) => (
-              <a
-                key={id}
-                href={`#${id}`}
-                className="inline-flex min-h-9 items-center rounded-lg px-3 text-[13px] text-muted-foreground transition duration-150 hover:bg-subtle hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus max-md:min-h-11"
-              >
-                {label}
-              </a>
-            ))}
-          </nav>
-
+        <div className="max-w-3xl">
           <div className="min-w-0 space-y-10">
             <section id="general" className="scroll-mt-4 space-y-4">
-              <SectionHeader title="General" description="Name and identity of this workspace." />
+              <SectionHeader icon={<SettingsIcon />} title="General" description="Name and identity of this workspace." />
               <Card className="divide-y divide-border">
                 <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
-                  <p className="min-w-0 font-display text-[22px] font-medium leading-7 text-foreground [overflow-wrap:anywhere]">{workspace.name}</p>
+                  <div className="flex min-w-0 items-center gap-3">
+                    <Avatar name={workspace.name} size="lg" />
+                    <p className="min-w-0 font-display text-[22px] font-medium leading-7 text-foreground [overflow-wrap:anywhere]">{workspace.name}</p>
+                  </div>
                   {role && (
                     <StatusBadge tone="accent" className="capitalize">
                       {role}
@@ -105,14 +93,15 @@ export default async function SettingsPage(props: { params: Promise<{ workspaceI
             </section>
 
             <section id="appearance" className="scroll-mt-4 space-y-4">
-              <SectionHeader title="Appearance" description="Light, dark, or follow your device. Saved in this browser only." />
+              <SectionHeader icon={<MoonIcon />} title="Appearance" description="Light, dark, or follow your device. Saved in this browser only." />
               <Card className="px-5 py-4">
-                <ThemeToggle className="max-w-xs" />
+                <ThemeToggle showLabels className="max-w-sm" />
               </Card>
             </section>
 
             <section id="team" className="scroll-mt-4 space-y-4">
               <SectionHeader
+                icon={<CustomersIcon />}
                 title="Team"
                 description={
                   canManage

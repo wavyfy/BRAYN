@@ -45,13 +45,13 @@ describe('WorkspacePage (executive dashboard)', () => {
     vi.clearAllMocks();
   });
 
-  it('shows real KPIs, a currency-free order value with its caveat, attention items and the priority chart', async () => {
+  it('shows real KPIs, a ₹ order value with its currency caveat, attention items and the priority chart', async () => {
     respond('owner', { items: [], total: 0 });
     render(await open());
 
     expect(screen.getByText('Order value')).toBeTruthy();
-    expect(screen.getByText('1,234,567.50')).toBeTruthy();
-    expect(screen.getByText(/Currency is not recorded/)).toBeTruthy();
+    expect(screen.getByText('₹1,234,567.50')).toBeTruthy();
+    expect(screen.getByText(/currency is not recorded/)).toBeTruthy();
     expect(screen.getAllByText('1 urgent opportunity open (1 high).').length).toBeGreaterThan(0);
     expect(screen.getByRole('list', { name: 'Open opportunities by priority' })).toBeTruthy();
     expect(screen.getByText('1 connected')).toBeTruthy();

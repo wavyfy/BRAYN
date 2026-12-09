@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { addMember } from '../../actions';
 import { workspaceRoles } from './roles';
 import { Button } from '@/components/ui/button';
+import { PlusIcon } from '@/components/ui/icons';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
@@ -75,7 +76,8 @@ export function AddMemberForm({
               ))}
           </Select>
         </div>
-        <Button type="submit" disabled={pending}>
+        <Button type="submit" loading={pending}>
+          {!pending && <PlusIcon />}
           {pending ? 'Adding…' : 'Add'}
         </Button>
       </div>

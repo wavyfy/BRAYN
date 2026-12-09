@@ -108,7 +108,7 @@ export function WorkspaceAnalystForm({
                     setQuestion(suggestion);
                     composerRef.current?.focus();
                   }}
-                  className="min-h-9 cursor-pointer rounded-lg border border-border bg-surface px-3 py-1.5 text-left text-[13px] text-foreground/80 transition duration-150 hover:border-border-strong hover:bg-subtle hover:text-foreground active:translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus max-md:min-h-11"
+                  className="min-h-9 cursor-pointer rounded-lg border border-border bg-surface px-3 py-1.5 text-left text-[13px] text-foreground/80 transition duration-150 hover:border-accent/40 hover:bg-accent-soft hover:text-foreground active:translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus max-md:min-h-11"
                 >
                   {suggestion}
                 </button>

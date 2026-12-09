@@ -33,7 +33,7 @@ export function Metric({
   const long = compact || (typeof value === 'string' && value.length > 11);
   return (
     <div className={cn('min-w-0 px-5 py-4', className)}>
-      <dt className="text-[11px] font-medium uppercase leading-4 tracking-[0.06em] text-muted-foreground">{label}</dt>
+      <dt className="text-[11px] font-medium uppercase leading-4 tracking-[0.06em] text-muted-foreground [overflow-wrap:anywhere]">{label}</dt>
       <dd
         className={cn(
           'mt-1.5 font-semibold tracking-[-0.02em] tabular-nums text-foreground [overflow-wrap:anywhere]',

@@ -8,7 +8,7 @@ import { ApiErrorState } from '@/components/api-error-state';
 import { PageBody, PageHeader } from '@/components/ui/page-header';
 import { Avatar } from '@/components/ui/avatar';
 import { EmptyState } from '@/components/ui/empty-state';
-import { ChevronRightIcon, SearchIcon } from '@/components/ui/icons';
+import { ChevronRightIcon, CustomersIcon, SearchIcon } from '@/components/ui/icons';
 
 type CustomerListItem = { canonicalCustomerId: string; email: string | null; firstName: string | null; lastName: string | null };
 type CustomerListPage = { customers: CustomerListItem[]; page: number; limit: number; hasMore: boolean };
@@ -79,6 +79,7 @@ export default async function CustomersPage(props: {
 
           {result.customers.length === 0 ? (
             <EmptyState
+              icon={<CustomersIcon />}
               title={page > 1 ? 'No more customers' : search ? 'No matches' : 'No customers yet'}
               message={
                 page > 1
@@ -121,8 +122,8 @@ export default async function CustomersPage(props: {
                 {result.customers.map((customer) => {
                   const href = `/workspace/${params.workspaceId}/customers/${customer.canonicalCustomerId}`;
                   return (
-                    <tr key={customer.canonicalCustomerId} className="group relative transition-colors hover:bg-subtle/60">
-                      <td className="px-4 py-2">
+                    <tr key={customer.canonicalCustomerId} className="group relative transition-colors hover:bg-accent-soft/50">
+                      <td className="px-4 py-2 max-md:py-3">
                         <Link href={href} className="flex items-center gap-3 font-medium text-foreground after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-focus">
                           <Avatar name={customerName(customer)} size="sm" />
                           <span className="min-w-0 [overflow-wrap:anywhere]">
@@ -135,7 +136,7 @@ export default async function CustomersPage(props: {
                         </Link>
                       </td>
                       <td className="hidden px-4 py-2 text-muted-foreground [overflow-wrap:anywhere] lg:table-cell">{customer.email}</td>
-                      <td className="px-4 py-2 text-right">
+                      <td className="px-4 py-2 text-right max-md:py-3">
                         <ChevronRightIcon className="ml-auto h-4 w-4 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground" />
                       </td>
                     </tr>

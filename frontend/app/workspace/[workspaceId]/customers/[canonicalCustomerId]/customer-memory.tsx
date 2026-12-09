@@ -85,7 +85,7 @@ function MemoryItem({ workspaceId, canonicalCustomerId, entry }: { workspaceId: 
                 <Button size="sm" variant="ghost" disabled={pending} onClick={() => setMode('view')}>
                   Cancel
                 </Button>
-                <Button size="sm" variant="danger" disabled={pending} onClick={() => run(() => archiveCustomerMemory(workspaceId, canonicalCustomerId, entry.id))}>
+                <Button size="sm" variant="danger" loading={pending} onClick={() => run(() => archiveCustomerMemory(workspaceId, canonicalCustomerId, entry.id))}>
                   {pending ? 'Archiving…' : 'Confirm archive'}
                 </Button>
               </div>
