@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { clickInDialog } from '@/components/ui/dialog-test-utils';
 
 const { refresh, generateWooCommerceWebhookSecret } = vi.hoisted(() => ({
   refresh: vi.fn(),
@@ -42,16 +43,16 @@ describe('WooCommerceWebhookSetup', () => {
     expect(refresh).toHaveBeenCalledTimes(1);
   });
 
-  it('asks before rotating an existing secret, and does nothing when cancelled', () => {
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false);
+  it('asks before rotating an existing secret, and does nothing when cancelled', async () => {
     render(<WooCommerceWebhookSetup workspaceId="ws_1" settings={settings(true)} />);
 
     expect(screen.getByText('Secret configured')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Rotate webhook secret' }));
 
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('current secret stops working immediately'));
+    expect((await screen.findByRole('dialog')).textContent).toContain('current secret stops working immediately');
+    await clickInDialog('Cancel');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(generateWooCommerceWebhookSecret).not.toHaveBeenCalled();
-    confirm.mockRestore();
   });
 
   it('shows an error when generation fails', async () => {

@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { disconnectIntegration, startIntegrationImport } from '@/app/actions';
 import { Button } from '@/components/ui/button';
+import { useConfirm } from '@/components/ui/dialog';
 import { ErrorText } from '@/components/ui/alert';
 import { cn } from '@/lib/utils';
 
@@ -65,6 +66,7 @@ export function IntegrationActions({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const router = useRouter();
+  const { confirm, dialog } = useConfirm();
 
   async function run(action: () => Promise<unknown>, failureMessage: string) {
     setPending(true);
@@ -119,8 +121,8 @@ export function IntegrationActions({
           size="sm"
           variant="danger"
           disabled={pending}
-          onClick={() => {
-            if (window.confirm(`Disconnect ${providerLabel}? You'll need to re-enter credentials to reconnect.`)) {
+          onClick={async () => {
+            if (await confirm({ title: `Disconnect ${providerLabel}?`, message: "You'll need to re-enter credentials to reconnect.", confirmLabel: 'Disconnect', tone: 'danger' })) {
               run(() => disconnectIntegration(workspaceId, provider), 'Could not disconnect.');
             }
           }}
@@ -129,6 +131,7 @@ export function IntegrationActions({
         </Button>
       </div>
       {error && <ErrorText>{error}</ErrorText>}
+    {dialog}
     </div>
   );
 }

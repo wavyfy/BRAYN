@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { removeMember, transferOwnership, updateMemberRole } from '../../actions';
 import { workspaceRoles } from './roles';
 import { Button } from '@/components/ui/button';
+import { useConfirm } from '@/components/ui/dialog';
 import { Select } from '@/components/ui/select';
 import { ErrorText } from '@/components/ui/alert';
 
@@ -24,6 +25,7 @@ export function MemberRowActions({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const router = useRouter();
+  const { confirm, dialog } = useConfirm();
 
   async function run(action: () => Promise<unknown>, failureMessage: string) {
     setPending(true);
@@ -60,8 +62,8 @@ export function MemberRowActions({
         variant="danger"
         size="sm"
         disabled={pending}
-        onClick={() => {
-          if (window.confirm('Remove this member from the workspace?')) {
+        onClick={async () => {
+          if (await confirm({ title: 'Remove this member?', message: 'Remove this member from the workspace?', confirmLabel: 'Remove member', tone: 'danger' })) {
             run(() => removeMember(workspaceId, userId), 'Could not remove this member.');
           }
         }}
@@ -74,8 +76,8 @@ export function MemberRowActions({
           variant="secondary"
           size="sm"
           disabled={pending}
-          onClick={() => {
-            if (window.confirm('Transfer workspace ownership to this member?')) {
+          onClick={async () => {
+            if (await confirm({ title: 'Transfer ownership?', message: 'Transfer workspace ownership to this member?', confirmLabel: 'Transfer ownership', tone: 'danger' })) {
               run(() => transferOwnership(workspaceId, userId), 'Could not transfer ownership.');
             }
           }}
@@ -84,6 +86,7 @@ export function MemberRowActions({
         </Button>
       )}
       {error && <ErrorText className="basis-full">{error}</ErrorText>}
+    {dialog}
     </div>
   );
 }

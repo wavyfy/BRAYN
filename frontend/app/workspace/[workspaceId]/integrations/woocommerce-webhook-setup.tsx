@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { generateWooCommerceWebhookSecret } from '@/app/actions';
 import { Button } from '@/components/ui/button';
+import { useConfirm } from '@/components/ui/dialog';
 import { ErrorText } from '@/components/ui/alert';
 
 export type WooCommerceWebhookSettings = {
@@ -21,6 +22,7 @@ export function WooCommerceWebhookSetup({ workspaceId, settings }: { workspaceId
   const [secret, setSecret] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [pending, setPending] = useState(false);
+  const { confirm, dialog } = useConfirm();
   const [error, setError] = useState<string | null>(null);
   const router = useRouter();
 
@@ -50,7 +52,7 @@ export function WooCommerceWebhookSetup({ workspaceId, settings }: { workspaceId
         variant="secondary"
         disabled={pending}
         onClick={async () => {
-          if (settings.secretConfigured && !window.confirm('Generate a new webhook secret? The current secret stops working immediately — update it in every WooCommerce webhook.')) {
+          if (settings.secretConfigured && !(await confirm({ title: 'Generate a new webhook secret?', message: 'The current secret stops working immediately — update it in every WooCommerce webhook.', confirmLabel: 'Generate new secret', tone: 'danger' }))) {
             return;
           }
           setPending(true);
@@ -87,6 +89,7 @@ export function WooCommerceWebhookSetup({ workspaceId, settings }: { workspaceId
         </div>
       )}
       {error && <ErrorText>{error}</ErrorText>}
+    {dialog}
     </div>
   );
 }

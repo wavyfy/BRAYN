@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { clickInDialog } from '@/components/ui/dialog-test-utils';
 
 const { refresh, startIntegrationImport, disconnectIntegration } = vi.hoisted(() => ({
   refresh: vi.fn(),
@@ -15,7 +16,6 @@ import { IntegrationActions } from './integration-actions';
 describe('IntegrationActions', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
   });
   afterEach(cleanup);
 
@@ -157,15 +157,15 @@ describe('IntegrationActions', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
-    await screen.findByRole('button', { name: 'Disconnect' });
+    expect(disconnectIntegration).not.toHaveBeenCalled();
+    await clickInDialog('Disconnect');
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
 
-    expect(window.confirm).toHaveBeenCalled();
     expect(disconnectIntegration).toHaveBeenCalledWith('ws_1', 'woocommerce');
     expect(refresh).toHaveBeenCalledTimes(1);
   });
 
-  it('does not disconnect when the user cancels the confirmation', () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(false);
+  it('does not disconnect when the user cancels the confirmation', async () => {
     render(
       <IntegrationActions
         workspaceId="ws_1"
@@ -179,6 +179,8 @@ describe('IntegrationActions', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
+    await clickInDialog('Cancel');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
     expect(disconnectIntegration).not.toHaveBeenCalled();
   });

@@ -10,6 +10,7 @@ import {
   setWebsiteTrackingAllowedOrigins,
 } from '@/app/actions';
 import { Button } from '@/components/ui/button';
+import { useConfirm } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { ErrorText } from '@/components/ui/alert';
@@ -110,6 +111,7 @@ export function WebsiteTrackingSetup({ workspaceId, settings }: { workspaceId: s
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const { confirm, dialog } = useConfirm();
   const router = useRouter();
 
   const writeKeyConfigured = settings.writeKeyConfigured || writeKeyGenerated;
@@ -173,8 +175,8 @@ export function WebsiteTrackingSetup({ workspaceId, settings }: { workspaceId: s
         <Button
           size="sm"
           disabled={pending}
-          onClick={() => {
-            if (writeKeyConfigured && !window.confirm('Generate a new write key? The current key stops working immediately — any installed snippet must be replaced.')) {
+          onClick={async () => {
+            if (writeKeyConfigured && !(await confirm({ title: 'Generate a new write key?', message: 'The current key stops working immediately — any installed snippet must be replaced.', confirmLabel: 'Generate new key', tone: 'danger' }))) {
               return;
             }
             void run(
@@ -213,8 +215,8 @@ export function WebsiteTrackingSetup({ workspaceId, settings }: { workspaceId: s
           size="sm"
           variant="secondary"
           disabled={pending}
-          onClick={() => {
-            if (identitySecretConfigured && !window.confirm('Generate a new identity secret? Signatures made with the current secret stop linking immediately.')) {
+          onClick={async () => {
+            if (identitySecretConfigured && !(await confirm({ title: 'Generate a new identity secret?', message: 'Signatures made with the current secret stop linking immediately.', confirmLabel: 'Generate new secret', tone: 'danger' }))) {
               return;
             }
             void run(
@@ -250,8 +252,8 @@ export function WebsiteTrackingSetup({ workspaceId, settings }: { workspaceId: s
         size="sm"
         variant="danger"
         disabled={pending}
-        onClick={() => {
-          if (window.confirm('Disconnect website tracking? The installed script stops being accepted.')) {
+        onClick={async () => {
+          if (await confirm({ title: 'Disconnect website tracking?', message: 'The installed script stops being accepted.', confirmLabel: 'Disconnect', tone: 'danger' })) {
             void run(() => disconnectIntegration(workspaceId, 'website_tracking'), 'Could not disconnect.');
           }
         }}
@@ -261,6 +263,7 @@ export function WebsiteTrackingSetup({ workspaceId, settings }: { workspaceId: s
 
       {notice && <p role="status" className="text-sm text-success">{notice}</p>}
       {error && <ErrorText>{error}</ErrorText>}
+    {dialog}
     </div>
   );
 }
