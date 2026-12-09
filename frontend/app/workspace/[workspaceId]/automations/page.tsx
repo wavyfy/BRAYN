@@ -6,7 +6,7 @@ import { PageBody, PageHeader } from '@/components/ui/page-header';
 import { StatusDot } from '@/components/ui/status-badge';
 import { EmptyState } from '@/components/ui/empty-state';
 import { SectionHeader } from '@/components/ui/section';
-import { ArrowRightIcon, ChevronRightIcon } from '@/components/ui/icons';
+import { ChevronRightIcon } from '@/components/ui/icons';
 import { CreateAutomationForm } from './create-automation-form';
 import { actionLabel, triggerLabel } from './labels';
 
@@ -39,39 +39,55 @@ export default async function AutomationsPage({ params }: { params: Promise<{ wo
       <PageHeader title="Automations" description="Business Action Automation — what BRAYN does automatically when something happens." />
 
       <PageBody>
-        <div className={canManage ? 'grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_380px]' : ''}>
+        <div className={canManage ? 'grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_380px] [&>:last-child]:xl:sticky [&>:last-child]:xl:top-4' : ''}>
           <section>
             <SectionHeader title="All automations" count={automations.length > 0 ? `${enabledCount} of ${automations.length} enabled` : undefined} />
-            <div className="mt-3 overflow-hidden rounded-xl border border-border bg-surface shadow-panel">
-              {automations.length === 0 ? (
+            {automations.length === 0 ? (
+              <div className="mt-3 overflow-hidden rounded-xl border border-border bg-surface shadow-panel">
                 <EmptyState title="No automations yet" message={canManage ? 'Create one to act on new opportunities or health changes automatically.' : 'No automations have been set up in this workspace.'} />
-              ) : (
-                <ul className="divide-y divide-border">
-                  {automations.map((automation) => (
-                    <li key={automation.id}>
-                      <Link
-                        href={`/workspace/${workspaceId}/automations/${automation.id}`}
-                        className="group flex items-center gap-4 px-4 py-3 transition-colors hover:bg-subtle/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-[13px] font-medium text-foreground">{automation.name}</p>
-                          <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                            <span className="text-muted-foreground">When</span>
-                            <span className="rounded-md bg-subtle px-1.5 py-0.5 text-foreground/80 ring-1 ring-inset ring-border">{triggerLabel(automation.triggerType)}</span>
-                            <ArrowRightIcon className="h-3 w-3" />
-                            <span className="rounded-md bg-subtle px-1.5 py-0.5 text-foreground/80 ring-1 ring-inset ring-border">{actionLabel(automation.actionType)}</span>
-                          </p>
-                        </div>
-                        <StatusDot tone={automation.enabled ? 'success' : 'neutral'} className="shrink-0">
-                          {automation.enabled ? 'Enabled' : 'Disabled'}
-                        </StatusDot>
-                        <ChevronRightIcon className="h-4 w-4 shrink-0 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5" />
-                      </Link>
-                    </li>
+              </div>
+            ) : (
+              <div className="mt-3 space-y-6">
+                {[
+                  { label: 'Enabled', items: automations.filter((automation) => automation.enabled) },
+                  { label: 'Disabled', items: automations.filter((automation) => !automation.enabled) },
+                ]
+                  .filter((group) => group.items.length > 0)
+                  .map((group) => (
+                    <div key={group.label}>
+                      {/* Only label the groups when there is more than one, so a single list stays quiet. */}
+                      {enabledCount > 0 && enabledCount < automations.length && (
+                        <h3 className="mb-2 text-[11px] font-medium uppercase tracking-[0.08em] text-muted-foreground">{group.label}</h3>
+                      )}
+                      <ul className="space-y-2">
+                        {group.items.map((automation) => (
+                          <li key={automation.id}>
+                            <Link
+                              href={`/workspace/${workspaceId}/automations/${automation.id}`}
+                              className="group relative flex items-start gap-4 overflow-hidden rounded-xl border border-border bg-surface py-4 pl-5 pr-4 shadow-panel transition duration-150 hover:border-border-strong hover:bg-subtle/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                            >
+                              <span aria-hidden className={`absolute inset-y-0 left-0 w-1 ${automation.enabled ? 'bg-accent' : 'bg-border-strong'}`} />
+                              <div className="min-w-0 flex-1">
+                                <p className="text-[15px] font-medium leading-5 text-foreground [overflow-wrap:anywhere]">{automation.name}</p>
+                                <p className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                                  <span>When</span>
+                                  <span className="rounded-md bg-subtle px-1.5 py-0.5 text-foreground/80 ring-1 ring-inset ring-border">{triggerLabel(automation.triggerType)}</span>
+                                  <span>then</span>
+                                  <span className="rounded-md bg-subtle px-1.5 py-0.5 text-foreground/80 ring-1 ring-inset ring-border">{actionLabel(automation.actionType)}</span>
+                                </p>
+                              </div>
+                              <StatusDot tone={automation.enabled ? 'success' : 'neutral'} className="mt-0.5 shrink-0">
+                                {automation.enabled ? 'Enabled' : 'Disabled'}
+                              </StatusDot>
+                              <ChevronRightIcon className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5" />
+                            </Link>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
                   ))}
-                </ul>
-              )}
-            </div>
+              </div>
+            )}
           </section>
 
           {canManage && (

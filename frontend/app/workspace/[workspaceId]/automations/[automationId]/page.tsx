@@ -1,11 +1,9 @@
-import { Table, TableBody, TableHead, Th } from '@/components/ui/table';
 import { apiFetch, ApiError } from '@/lib/api';
 import { ApiErrorState } from '@/components/api-error-state';
 import { PageBody, PageHeader } from '@/components/ui/page-header';
 import { StatusBadge, StatusDot, type BadgeTone } from '@/components/ui/status-badge';
 import { EmptyState } from '@/components/ui/empty-state';
 import { SectionHeader } from '@/components/ui/section';
-import { ArrowRightIcon } from '@/components/ui/icons';
 import { formatDateTime } from '@/lib/format';
 import { ToggleAutomationButton } from './toggle-automation-button';
 import { RetryRunButton } from './retry-run-button';
@@ -37,11 +35,22 @@ const runTone: Record<AutomationRun['status'], BadgeTone> = {
   failed: 'danger',
 };
 
-function Step({ label, children }: { label: string; children: React.ReactNode }) {
+const runDot: Record<AutomationRun['status'], string> = {
+  succeeded: 'bg-success',
+  skipped: 'bg-muted-foreground/60',
+  failed: 'bg-danger',
+};
+
+function Step({ n, label, children }: { n: number; label: string; children: React.ReactNode }) {
   return (
-    <div className="min-w-0 flex-1 rounded-xl border border-border bg-surface shadow-panel px-4 py-3">
-      <p className="text-xs font-medium text-muted-foreground">{label}</p>
-      <div className="mt-1 text-[13px] font-medium text-foreground">{children}</div>
+    <div className="min-w-0 flex-1 px-5 py-4">
+      <p className="flex items-center gap-2 text-[11px] font-medium uppercase tracking-[0.08em] text-muted-foreground">
+        <span aria-hidden className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-subtle text-[11px] tabular-nums ring-1 ring-inset ring-border">
+          {n}
+        </span>
+        {label}
+      </p>
+      <div className="mt-2 text-[14px] font-medium leading-5 text-foreground">{children}</div>
     </div>
   );
 }
@@ -84,10 +93,9 @@ export default async function AutomationDetailPage({ params }: { params: Promise
       />
 
       <PageBody className="space-y-8">
-        <div className="flex flex-col items-stretch gap-2 md:flex-row md:items-center">
-          <Step label="When">{triggerLabel(automation.triggerType)}</Step>
-          <ArrowRightIcon className="mx-auto h-4 w-4 shrink-0 rotate-90 text-muted-foreground md:rotate-0" />
-          <Step label="Only if">
+        <div className="flex flex-col divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface shadow-panel md:flex-row md:divide-x md:divide-y-0">
+          <Step n={1} label="When">{triggerLabel(automation.triggerType)}</Step>
+          <Step n={2} label="Only if">
             {hasConditions ? (
               <span className="capitalize">
                 {priorityIn.length > 0 && `Priority: ${priorityIn.join(', ')}`}
@@ -98,56 +106,52 @@ export default async function AutomationDetailPage({ params }: { params: Promise
               <span className="font-normal text-muted-foreground">No conditions — every event</span>
             )}
           </Step>
-          <ArrowRightIcon className="mx-auto h-4 w-4 shrink-0 rotate-90 text-muted-foreground md:rotate-0" />
-          <Step label="Then">{actionLabel(automation.actionType)}</Step>
+          <Step n={3} label="Then">{actionLabel(automation.actionType)}</Step>
         </div>
 
         <section>
-          <SectionHeader title="Run history" count={runs.length > 0 ? runs.length : undefined} />
-          <div className="mt-3 overflow-hidden rounded-xl border border-border bg-surface shadow-panel">
-            {runs.length === 0 ? (
+          <SectionHeader
+            title="Run history"
+            count={
+              runs.length > 0
+                ? `${runs.length} · ${runs.filter((run) => run.status === 'succeeded').length} succeeded · ${runs.filter((run) => run.status === 'failed').length} failed`
+                : undefined
+            }
+          />
+          {runs.length === 0 ? (
+            <div className="mt-3 overflow-hidden rounded-xl border border-border bg-surface shadow-panel">
               <EmptyState message="No runs yet. Runs appear here each time the trigger fires." className="py-10" />
-            ) : (
-              <Table>
-                <TableHead>
-                  <tr>
-                    <Th className="w-28 px-4 py-2 font-medium">
-                      Status
-                    </Th>
-                    <Th className="px-4 py-2 font-medium">
-                      Detail
-                    </Th>
-                    <Th className="w-48 px-4 py-2 text-right font-medium">
-                      When
-                    </Th>
-                  </tr>
-                </TableHead>
-                <TableBody>
-                  {runs.map((run) => (
-                    <tr key={run.id}>
-                      <td className="px-4 py-2.5">
-                        <StatusBadge tone={runTone[run.status]} className="capitalize">
-                          {run.status}
-                        </StatusBadge>
-                      </td>
-                      <td className="px-4 py-2.5 text-foreground/80">
-                        {run.reason && <span>{run.reason}</span>}
-                        {run.result?.recommendationsCount !== undefined && <span>{run.result.recommendationsCount} recommendation(s) generated</span>}
-                        {run.result?.notificationId !== undefined && <span>Internal notification created</span>}
-                        {run.retryOfRunId && <span className="ml-2 text-xs text-muted-foreground">Retry attempt</span>}
-                      </td>
-                      <td className="px-4 py-2.5 text-right text-muted-foreground">
-                        <div className="flex items-center justify-end gap-3">
-                          {canManage && run.retryable && <RetryRunButton workspaceId={workspaceId} automationId={automation.id} runId={run.id} />}
-                          <span>{formatDateTime(run.createdAt)}</span>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </TableBody>
-              </Table>
-            )}
-          </div>
+            </div>
+          ) : (
+            <ol className="mt-4">
+              {runs.map((run, index) => (
+                <li key={run.id} className="relative flex gap-4 pb-5 last:pb-0">
+                  {/* The rail runs through every dot but the last, so the runs read as one sequence. */}
+                  {index < runs.length - 1 && <span aria-hidden className="absolute bottom-0 left-[5px] top-4 w-px bg-border" />}
+                  <span aria-hidden className={`relative mt-1.5 h-[11px] w-[11px] shrink-0 rounded-full ring-4 ring-background ${runDot[run.status]}`} />
+                  <div className="min-w-0 flex-1 rounded-xl border border-border bg-surface px-4 py-3 shadow-panel">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <StatusBadge tone={runTone[run.status]} className="capitalize">
+                        {run.status}
+                      </StatusBadge>
+                      <span className="text-xs tabular-nums text-muted-foreground">{formatDateTime(run.createdAt)}</span>
+                      {canManage && run.retryable && (
+                        <span className="ml-auto">
+                          <RetryRunButton workspaceId={workspaceId} automationId={automation.id} runId={run.id} />
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-2 text-[13px] leading-5 text-foreground/80 [overflow-wrap:anywhere]">
+                      {run.reason && <span>{run.reason}</span>}
+                      {run.result?.recommendationsCount !== undefined && <span>{run.result.recommendationsCount} recommendation(s) generated</span>}
+                      {run.result?.notificationId !== undefined && <span>Internal notification created</span>}
+                      {run.retryOfRunId && <span className="ml-2 text-xs text-muted-foreground">Retry attempt</span>}
+                    </p>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          )}
         </section>
       </PageBody>
     </main>

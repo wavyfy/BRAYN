@@ -31,16 +31,15 @@ export function AiActionDecisionButtons({
   const { confirm, dialog } = useConfirm();
 
   async function decide(decision: 'approve' | 'deny') {
-    setPending(decision);
     setError(null);
     try {
       if (decision === 'approve') {
-        if (!(await confirm({ title: 'Approve this action?', message: confirmMessage, confirmLabel: 'Approve' }))) {
-          setPending(null);
-          return;
-        }
+        // Stay enabled while the dialog is open: a disabled trigger cannot take focus back when the dialog closes.
+        if (!(await confirm({ title: 'Approve this action?', message: confirmMessage, confirmLabel: 'Approve' }))) return;
+        setPending('approve');
         await approveAiActionRequest(workspaceId, requestId);
       } else {
+        setPending('deny');
         await denyAiActionRequest(workspaceId, requestId);
       }
       router.refresh();

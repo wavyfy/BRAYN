@@ -282,10 +282,15 @@ describe('AiActionsPage — order.refund_request (#8, Phase 1 simulation)', () =
 
     render(await AiActionsPage({ params: Promise.resolve({ workspaceId: 'ws_1' }) }));
 
+    // The pending request sits in the inbox above; completed ones fall to the history table.
+    expect(screen.getByRole('heading', { name: 'Awaiting your decision' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Decision history' })).toBeTruthy();
     const rows = screen.getAllByRole('row').slice(1);
-    expect(rows[0]?.textContent).toContain('old pending');
-    expect(rows[1]?.textContent).toContain('done action');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.textContent).toContain('done action');
+    const items = screen.getAllByRole('listitem');
+    expect(items[0]?.textContent).toContain('old pending');
     expect(screen.getByText(/2 requests · 1 awaiting approval · 0 failed · 0 blocked/)).toBeTruthy();
-    expect(document.querySelectorAll('p.md\\:hidden').length).toBe(2);
+    expect(document.querySelectorAll('p.md\\:hidden').length).toBe(1);
   });
 });

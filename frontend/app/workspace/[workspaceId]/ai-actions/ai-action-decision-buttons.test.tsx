@@ -66,6 +66,15 @@ describe('AiActionDecisionButtons', () => {
     expect(screen.getByRole('button', { name: 'Approve' }).hasAttribute('disabled')).toBe(false);
   });
 
+  it('keeps Approve enabled while the confirmation is open so focus can return to it', async () => {
+    render(<AiActionDecisionButtons workspaceId="ws_1" requestId="req_1" />);
+    const approve = screen.getByRole('button', { name: 'Approve' }) as HTMLButtonElement;
+    fireEvent.click(approve);
+    await screen.findByRole('dialog');
+    expect(approve.disabled).toBe(false);
+    await clickInDialog('Cancel');
+  });
+
   it('uses the generic confirmation by default and an action-specific one when given', async () => {
     render(<AiActionDecisionButtons workspaceId="ws_1" requestId="req_1" />);
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
