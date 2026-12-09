@@ -1,3 +1,4 @@
+import { Table, TableBody, TableHead, Th } from '@/components/ui/table';
 import Link from 'next/link';
 import { apiFetch, ApiError } from '@/lib/api';
 import { Input } from '@/components/ui/input';
@@ -79,22 +80,22 @@ export default async function CustomersPage(props: {
               }
             />
           ) : (
-            <table className="w-full text-left text-[13px]">
-              <thead className="border-b border-border bg-subtle text-xs text-muted-foreground">
+            <Table>
+              <TableHead>
                 <tr>
-                  <th scope="col" className="px-4 py-2 font-medium">
+                  <Th className="px-4 py-2 font-medium">
                     Customer
-                  </th>
-                  <th scope="col" className="hidden px-4 py-2 font-medium lg:table-cell">
+                  </Th>
+                  <Th className="hidden px-4 py-2 font-medium lg:table-cell">
                     Email
-                  </th>
+                  </Th>
                   {/* `relative` keeps the absolutely positioned sr-only label inside the card instead of widening the page. */}
-                  <th scope="col" className="relative w-10 px-4 py-2">
+                  <Th className="relative w-10 px-4 py-2">
                     <span className="sr-only">Open</span>
-                  </th>
+                  </Th>
                 </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
+              </TableHead>
+              <TableBody>
                 {result.customers.map((customer) => {
                   const href = `/workspace/${params.workspaceId}/customers/${customer.canonicalCustomerId}`;
                   return (
@@ -118,8 +119,8 @@ export default async function CustomersPage(props: {
                     </tr>
                   );
                 })}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
           )}
 
           {(page > 1 || result.hasMore) && (

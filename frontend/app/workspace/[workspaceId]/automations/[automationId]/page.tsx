@@ -1,3 +1,4 @@
+import { Table, TableBody, TableHead, Th } from '@/components/ui/table';
 import { apiFetch, ApiError } from '@/lib/api';
 import { ApiErrorState } from '@/components/api-error-state';
 import { PageBody, PageHeader } from '@/components/ui/page-header';
@@ -107,21 +108,21 @@ export default async function AutomationDetailPage({ params }: { params: Promise
             {runs.length === 0 ? (
               <EmptyState message="No runs yet. Runs appear here each time the trigger fires." className="py-10" />
             ) : (
-              <table className="w-full text-left text-[13px]">
-                <thead className="border-b border-border bg-subtle text-xs text-muted-foreground">
+              <Table>
+                <TableHead>
                   <tr>
-                    <th scope="col" className="w-28 px-4 py-2 font-medium">
+                    <Th className="w-28 px-4 py-2 font-medium">
                       Status
-                    </th>
-                    <th scope="col" className="px-4 py-2 font-medium">
+                    </Th>
+                    <Th className="px-4 py-2 font-medium">
                       Detail
-                    </th>
-                    <th scope="col" className="w-48 px-4 py-2 text-right font-medium">
+                    </Th>
+                    <Th className="w-48 px-4 py-2 text-right font-medium">
                       When
-                    </th>
+                    </Th>
                   </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
+                </TableHead>
+                <TableBody>
                   {runs.map((run) => (
                     <tr key={run.id}>
                       <td className="px-4 py-2.5">
@@ -143,8 +144,8 @@ export default async function AutomationDetailPage({ params }: { params: Promise
                       </td>
                     </tr>
                   ))}
-                </tbody>
-              </table>
+                </TableBody>
+              </Table>
             )}
           </div>
         </section>

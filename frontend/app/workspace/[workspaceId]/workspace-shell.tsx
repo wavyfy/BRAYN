@@ -2,11 +2,12 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useEffect, useRef, type ComponentType, type SVGProps } from 'react';
+import { useEffect, useRef, useState, type ComponentType, type SVGProps } from 'react';
 import { AccountMenu } from '@/components/account-menu';
 import { cn } from '@/lib/utils';
 import { canViewAutomations, canViewCustomers } from '@/lib/access';
 import { ThemeToggle } from '@/components/theme';
+import { Dialog } from '@/components/ui/dialog';
 import {
   AutomationsIcon,
   CheckIcon,
@@ -15,23 +16,40 @@ import {
   DashboardIcon,
   IntegrationsIcon,
   KnowledgeIcon,
+  MenuIcon,
+  CloseIcon,
+  PanelLeftIcon,
   ShieldIcon,
 } from '@/components/ui/icons';
 
 type WorkspaceSummary = { id: string; name: string; role: string };
-type NavItem = { label: string; href: string; icon: ComponentType<SVGProps<SVGSVGElement>>; exact?: boolean };
+type NavItem = {
+  label: string;
+  href: string;
+  icon: ComponentType<SVGProps<SVGSVGElement>>;
+  exact?: boolean;
+};
 type NavGroup = { label: string; items: NavItem[] };
 
 function BraynMark() {
   return (
-    <span aria-hidden className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-primary text-[12px] font-bold leading-none text-primary-foreground">
+    <span
+      aria-hidden
+      className="inline-flex h-6 w-6 items-center justify-center rounded-md bg-primary text-[12px] font-bold leading-none text-primary-foreground"
+    >
       B
     </span>
   );
 }
 
 /** Switch between the workspaces this user actually belongs to. A native disclosure; browsers do not close it on Escape, so that is handled here. */
-function WorkspaceSwitcher({ current, workspaces }: { current: WorkspaceSummary | undefined; workspaces: WorkspaceSummary[] }) {
+function WorkspaceSwitcher({
+  current,
+  workspaces,
+}: {
+  current: WorkspaceSummary | undefined;
+  workspaces: WorkspaceSummary[];
+}) {
   const ref = useRef<HTMLDetailsElement>(null);
   const pathname = usePathname();
 
@@ -41,7 +59,8 @@ function WorkspaceSwitcher({ current, workspaces }: { current: WorkspaceSummary 
 
   useEffect(() => {
     const close = (event: MouseEvent) => {
-      if (ref.current?.open && !ref.current.contains(event.target as Node)) ref.current.open = false;
+      if (ref.current?.open && !ref.current.contains(event.target as Node))
+        ref.current.open = false;
     };
     document.addEventListener('mousedown', close);
     return () => document.removeEventListener('mousedown', close);
@@ -59,8 +78,12 @@ function WorkspaceSwitcher({ current, workspaces }: { current: WorkspaceSummary 
     >
       <summary className="flex cursor-pointer list-none items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors hover:bg-foreground/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus [&::-webkit-details-marker]:hidden">
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[13px] font-semibold text-foreground">{current?.name ?? 'Workspace'}</span>
-          {current?.role && <span className="block text-xs capitalize text-muted-foreground">{current.role}</span>}
+          <span className="block truncate text-[13px] font-semibold text-foreground">
+            {current?.name ?? 'Workspace'}
+          </span>
+          {current?.role && (
+            <span className="block text-xs capitalize text-muted-foreground">{current.role}</span>
+          )}
         </span>
         <ChevronsUpDownIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
       </summary>
@@ -73,15 +96,110 @@ function WorkspaceSwitcher({ current, workspaces }: { current: WorkspaceSummary 
             className="flex items-center gap-2 rounded-md px-2 py-1.5 text-[13px] text-foreground hover:bg-subtle"
           >
             <span className="min-w-0 flex-1 truncate">{workspace.name}</span>
-            {workspace.id === current?.id && <CheckIcon className="h-3.5 w-3.5 shrink-0 text-accent" />}
+            {workspace.id === current?.id && (
+              <CheckIcon className="h-3.5 w-3.5 shrink-0 text-accent" />
+            )}
           </Link>
         ))}
         <div className="my-1 border-t border-border" />
-        <Link href="/" className="block rounded-md px-2 py-1.5 text-[13px] text-muted-foreground hover:bg-subtle hover:text-foreground">
+        <Link
+          href="/"
+          className="block rounded-md px-2 py-1.5 text-[13px] text-muted-foreground hover:bg-subtle hover:text-foreground"
+        >
           All workspaces
         </Link>
       </div>
     </details>
+  );
+}
+
+const COLLAPSE_KEY = 'brayn.sidebar.collapsed';
+
+/** Desktop sidebar state, remembered per browser. Starts expanded and reads storage after mount so server and client markup agree. */
+function useSidebarCollapsed() {
+  const [collapsed, setCollapsed] = useState(false);
+  useEffect(() => {
+    try {
+      setCollapsed(window.localStorage.getItem(COLLAPSE_KEY) === '1');
+    } catch {
+      // Storage blocked: the sidebar simply is not remembered.
+    }
+  }, []);
+  const toggle = () => {
+    const next = !collapsed;
+    setCollapsed(next);
+    try {
+      window.localStorage.setItem(COLLAPSE_KEY, next ? '1' : '0');
+    } catch {
+      // See above.
+    }
+  };
+  return [collapsed, toggle] as const;
+}
+
+const iconButtonClass =
+  'flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-foreground/[0.04] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus max-md:h-11 max-md:w-11';
+
+/** The grouped destinations. `collapsed` keeps each link's name for assistive tech and as a tooltip, and shows only the icon. */
+function NavGroups({
+  groups,
+  isActive,
+  collapsed = false,
+  onNavigate,
+}: {
+  groups: NavGroup[];
+  isActive: (item: NavItem) => boolean;
+  collapsed?: boolean;
+  onNavigate?: () => void;
+}) {
+  return (
+    <>
+      {groups.map((group) => (
+        <div key={group.label}>
+          <p
+            className={cn(
+              'px-2 pb-1 text-xs font-medium text-muted-foreground',
+              collapsed && 'sr-only',
+            )}
+          >
+            {group.label}
+          </p>
+          <ul className="space-y-px">
+            {group.items.map((item) => {
+              const active = isActive(item);
+              return (
+                <li key={item.href}>
+                  <Link
+                    href={item.href}
+                    title={collapsed ? item.label : undefined}
+                    onClick={onNavigate}
+                    aria-current={active ? 'page' : undefined}
+                    className={cn(
+                      'group flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-[13px] font-medium transition-colors duration-150 max-md:min-h-11',
+                      collapsed && 'justify-center',
+                      'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus',
+                      active
+                        ? 'bg-surface text-foreground shadow-panel ring-1 ring-border'
+                        : 'text-foreground/65 hover:bg-foreground/[0.04] hover:text-foreground',
+                    )}
+                  >
+                    <item.icon
+                      className={cn(
+                        'h-4 w-4 shrink-0',
+                        active
+                          ? 'text-accent'
+                          : 'text-muted-foreground group-hover:text-foreground/80',
+                      )}
+                    />
+                    <span className={cn(collapsed && 'sr-only')}>{item.label}</span>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ))}
+    </>
   );
 }
 
@@ -111,24 +229,39 @@ export function WorkspaceShell({
       label: 'Workspace',
       items: [
         { label: 'Dashboard', href: base, icon: DashboardIcon, exact: true },
-        ...(canViewCustomers(current?.role) ? [{ label: 'Customers', href: `${base}/customers`, icon: CustomersIcon }] : []),
+        ...(canViewCustomers(current?.role)
+          ? [{ label: 'Customers', href: `${base}/customers`, icon: CustomersIcon }]
+          : []),
       ],
     },
     {
       label: 'Intelligence',
       items: [
-        ...(canViewAutomations(current?.role) ? [{ label: 'Automations', href: `${base}/automations`, icon: AutomationsIcon }] : []),
+        ...(canViewAutomations(current?.role)
+          ? [{ label: 'Automations', href: `${base}/automations`, icon: AutomationsIcon }]
+          : []),
         { label: 'Knowledge', href: `${base}/knowledge`, icon: KnowledgeIcon },
-        ...(canManage ? [{ label: 'AI Actions', href: `${base}/ai-actions`, icon: ShieldIcon }] : []),
+        ...(canManage
+          ? [{ label: 'AI Actions', href: `${base}/ai-actions`, icon: ShieldIcon }]
+          : []),
       ],
     },
-    { label: 'Data', items: [{ label: 'Integrations', href: `${base}/integrations`, icon: IntegrationsIcon }] },
+    {
+      label: 'Data',
+      items: [{ label: 'Integrations', href: `${base}/integrations`, icon: IntegrationsIcon }],
+    },
   ];
 
   function isActive(item: NavItem) {
     if (!pathname) return false;
-    return item.exact ? pathname === item.href : pathname === item.href || pathname.startsWith(`${item.href}/`);
+    return item.exact
+      ? pathname === item.href
+      : pathname === item.href || pathname.startsWith(`${item.href}/`);
   }
+
+  const [collapsed, toggleCollapsed] = useSidebarCollapsed();
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  useEffect(() => setDrawerOpen(false), [pathname]);
 
   return (
     <div className="min-h-screen md:flex">
@@ -138,96 +271,165 @@ export function WorkspaceShell({
       >
         Skip to content
       </a>
-      <aside className="hidden shrink-0 md:sticky md:top-0 md:flex md:h-screen md:w-[232px] md:flex-col md:px-3 md:py-3">
-        <Link href="/" className="flex items-center gap-2 px-2 py-1.5">
-          <BraynMark />
-          <span className="text-[15px] font-semibold tracking-tight text-foreground">BRAYN</span>
-        </Link>
-
-        <div className="mt-3">
-          <WorkspaceSwitcher current={current} workspaces={workspaces} />
+      <aside
+        className={cn(
+          'hidden shrink-0 md:sticky md:top-0 md:flex md:h-screen md:flex-col md:py-3 md:transition-[width] md:duration-150',
+          collapsed ? 'md:w-[60px] md:px-2' : 'md:w-[232px] md:px-3',
+        )}
+      >
+        <div
+          className={cn(
+            'flex items-center',
+            collapsed ? 'flex-col gap-2' : 'justify-between gap-1',
+          )}
+        >
+          <Link
+            href="/"
+            aria-label={collapsed ? 'All workspaces' : undefined}
+            className="flex items-center gap-2 rounded-lg px-2 py-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+          >
+            <BraynMark />
+            {!collapsed && (
+              <span className="text-[15px] font-semibold tracking-tight text-foreground">
+                BRAYN
+              </span>
+            )}
+          </Link>
+          <button
+            type="button"
+            onClick={toggleCollapsed}
+            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            aria-expanded={!collapsed}
+            aria-controls="workspace-sidebar-nav"
+            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            className={iconButtonClass}
+          >
+            <PanelLeftIcon className="h-4 w-4" />
+          </button>
         </div>
 
-        <nav aria-label="Workspace" className="mt-4 flex-1 space-y-5 overflow-y-auto">
-          {groups.map((group) => (
-            <div key={group.label}>
-              <p className="px-2 pb-1 text-xs font-medium text-muted-foreground">{group.label}</p>
-              <ul className="space-y-px">
-                {group.items.map((item) => {
-                  const active = isActive(item);
-                  return (
-                    <li key={item.href}>
-                      <Link
-                        href={item.href}
-                        aria-current={active ? 'page' : undefined}
-                        className={cn(
-                          'group flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-[13px] font-medium transition-colors duration-150',
-                          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus',
-                          active
-                            ? 'bg-surface text-foreground shadow-panel ring-1 ring-border'
-                            : 'text-foreground/65 hover:bg-foreground/[0.04] hover:text-foreground',
-                        )}
-                      >
-                        <item.icon className={cn('h-4 w-4 shrink-0', active ? 'text-accent' : 'text-muted-foreground group-hover:text-foreground/80')} />
-                        {item.label}
-                      </Link>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          ))}
+        {!collapsed && (
+          <div className="mt-3">
+            <WorkspaceSwitcher current={current} workspaces={workspaces} />
+          </div>
+        )}
+
+        <nav
+          id="workspace-sidebar-nav"
+          aria-label="Workspace"
+          className="mt-4 flex-1 space-y-5 overflow-y-auto"
+        >
+          <NavGroups groups={groups} isActive={isActive} collapsed={collapsed} />
         </nav>
 
-        <ThemeToggle className="mt-3 px-2" />
+        {!collapsed && <ThemeToggle className="mt-3 px-2" />}
 
-        <div className="mt-3 min-w-0 overflow-hidden border-t border-border px-2 pt-3">
+        <div
+          className={cn(
+            'mt-3 min-w-0 border-t border-border pt-3',
+            collapsed ? 'flex justify-center' : 'overflow-hidden px-2',
+          )}
+        >
           <AccountMenu
-            placeholderClassName="h-8 w-full"
-            showName
-            appearance={{
-              elements: {
-                rootBox: 'w-full min-w-0',
-                userButtonTrigger: 'w-full min-w-0 rounded-lg focus:shadow-none',
-                userButtonBox: 'flex-row-reverse gap-2 min-w-0 w-full justify-end',
-                userButtonOuterIdentifier: 'min-w-0 truncate pl-0 text-[13px] font-medium text-foreground',
-              },
-            }}
+            placeholderClassName={collapsed ? 'h-7 w-7' : 'h-8 w-full'}
+            showName={!collapsed}
+            appearance={
+              collapsed
+                ? undefined
+                : {
+                    elements: {
+                      rootBox: 'w-full min-w-0',
+                      userButtonTrigger: 'w-full min-w-0 rounded-lg focus:shadow-none',
+                      userButtonBox: 'flex-row-reverse gap-2 min-w-0 w-full justify-end',
+                      userButtonOuterIdentifier:
+                        'min-w-0 truncate pl-0 text-[13px] font-medium text-foreground',
+                    },
+                  }
+            }
           />
         </div>
       </aside>
 
       <div className="min-w-0 flex-1 md:py-2 md:pr-2">
-        {/* Small screens: compact top bar in place of the sidebar. Every destination is visible, with no sideways scrolling. */}
-        <div className="border-b border-border bg-surface md:hidden">
-          <div className="flex items-center gap-2 px-3 py-2">
-            <Link href="/" aria-label="All workspaces" className="flex h-11 w-9 shrink-0 items-center justify-center rounded-md">
-              <BraynMark />
-            </Link>
-            <div className="min-w-0 flex-1">
-              <WorkspaceSwitcher current={current} workspaces={workspaces} />
-            </div>
-            <AccountMenu placeholderClassName="h-7 w-7" />
-          </div>
-          <nav aria-label="Workspace" className="grid grid-cols-3 gap-1 px-3 pb-2">
-            {groups.flatMap((group) => group.items).map((item) => (
-              <Link
-                key={item.href}
-                href={item.href}
-                aria-current={isActive(item) ? 'page' : undefined}
-                className={cn(
-                  'flex min-h-11 items-center justify-center rounded-md px-1 text-center text-[13px] font-medium',
-                  isActive(item) ? 'bg-subtle text-foreground ring-1 ring-inset ring-border' : 'text-muted-foreground',
-                )}
-              >
-                {item.label}
-              </Link>
-            ))}
-          </nav>
-          <ThemeToggle className="justify-end px-3 pb-2" />
+        {/* Small screens: a compact bar; the navigation opens as a drawer so the page keeps the full width. */}
+        <div className="flex items-center gap-1 border-b border-border bg-surface px-2 py-1 md:hidden">
+          <button
+            type="button"
+            onClick={() => setDrawerOpen(true)}
+            aria-label="Open navigation"
+            aria-haspopup="dialog"
+            aria-expanded={drawerOpen}
+            className={iconButtonClass}
+          >
+            <MenuIcon className="h-5 w-5" />
+          </button>
+          <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-foreground">
+            {current?.name ?? 'Workspace'}
+          </span>
+          <AccountMenu placeholderClassName="h-7 w-7" />
         </div>
 
-        <div id="main-content" tabIndex={-1} className="min-h-[calc(100vh-1rem)] overflow-hidden bg-canvas md:rounded-xl md:border md:border-border md:shadow-raised">{children}</div>
+        {drawerOpen && (
+          <Dialog
+            title="Navigation"
+            onClose={() => setDrawerOpen(false)}
+            className="m-0 mr-auto h-dvh max-h-dvh w-72 max-w-[85vw] overflow-y-auto rounded-none rounded-r-xl p-4"
+          >
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(false)}
+              aria-label="Close navigation"
+              className={cn(iconButtonClass, 'absolute right-2 top-2')}
+            >
+              <CloseIcon className="h-5 w-5" />
+            </button>
+            <div className="mt-3">
+              <p className="px-2 pb-1 text-xs font-medium text-muted-foreground">Workspaces</p>
+              <ul className="space-y-px">
+                {workspaces.map((workspace) => (
+                  <li key={workspace.id}>
+                    <Link
+                      href={`/workspace/${workspace.id}`}
+                      onClick={() => setDrawerOpen(false)}
+                      aria-current={workspace.id === workspaceId ? 'true' : undefined}
+                      className="flex min-h-11 items-center gap-2 rounded-lg px-2 text-[13px] text-foreground hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                    >
+                      <span className="min-w-0 flex-1 truncate">{workspace.name}</span>
+                      {workspace.id === workspaceId && (
+                        <CheckIcon className="h-3.5 w-3.5 shrink-0 text-accent" />
+                      )}
+                    </Link>
+                  </li>
+                ))}
+                <li>
+                  <Link
+                    href="/"
+                    onClick={() => setDrawerOpen(false)}
+                    className="flex min-h-11 items-center rounded-lg px-2 text-[13px] text-muted-foreground hover:bg-subtle hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                  >
+                    All workspaces
+                  </Link>
+                </li>
+              </ul>
+            </div>
+            <nav aria-label="Workspace" className="mt-4 space-y-5">
+              <NavGroups
+                groups={groups}
+                isActive={isActive}
+                onNavigate={() => setDrawerOpen(false)}
+              />
+            </nav>
+            <ThemeToggle className="mt-4 px-2" />
+          </Dialog>
+        )}
+
+        <div
+          id="main-content"
+          tabIndex={-1}
+          className="min-h-[calc(100vh-1rem)] overflow-hidden bg-canvas md:rounded-xl md:border md:border-border md:shadow-raised"
+        >
+          {children}
+        </div>
       </div>
     </div>
   );

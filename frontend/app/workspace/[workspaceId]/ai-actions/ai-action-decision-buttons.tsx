@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { approveAiActionRequest, denyAiActionRequest } from '@/app/actions';
 import { Button } from '@/components/ui/button';
+import { useConfirm } from '@/components/ui/dialog';
 import { ErrorText } from '@/components/ui/alert';
 
 /**
@@ -27,13 +28,14 @@ export function AiActionDecisionButtons({
   const [pending, setPending] = useState<'approve' | 'deny' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const router = useRouter();
+  const { confirm, dialog } = useConfirm();
 
   async function decide(decision: 'approve' | 'deny') {
     setPending(decision);
     setError(null);
     try {
       if (decision === 'approve') {
-        if (!window.confirm(confirmMessage)) {
+        if (!(await confirm({ title: 'Approve this action?', message: confirmMessage, confirmLabel: 'Approve' }))) {
           setPending(null);
           return;
         }
@@ -60,6 +62,7 @@ export function AiActionDecisionButtons({
         </Button>
       </div>
       {error && <ErrorText>{error}</ErrorText>}
+    {dialog}
     </div>
   );
 }

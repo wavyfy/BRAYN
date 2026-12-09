@@ -1,3 +1,4 @@
+import { Table, TableBody, TableHead, Th } from '@/components/ui/table';
 import { apiFetch, ApiError } from '@/lib/api';
 import { ApiErrorState } from '@/components/api-error-state';
 import { PageBody, PageHeader } from '@/components/ui/page-header';
@@ -106,24 +107,24 @@ export default async function AiActionsPage({ params }: { params: Promise<{ work
           {requests.length === 0 ? (
             <EmptyState title="No AI actions yet" message="No AI actions have been requested yet." />
           ) : (
-            <table className="w-full text-left text-[13px]">
-              <thead className="border-b border-border bg-subtle text-xs text-muted-foreground">
+            <Table>
+              <TableHead>
                 <tr>
-                  <th scope="col" className="px-4 py-2 font-medium">
+                  <Th className="px-4 py-2 font-medium">
                     Action
-                  </th>
-                  <th scope="col" className="px-4 py-2 font-medium">
+                  </Th>
+                  <Th className="px-4 py-2 font-medium">
                     Risk
-                  </th>
-                  <th scope="col" className="px-4 py-2 font-medium">
+                  </Th>
+                  <Th className="px-4 py-2 font-medium">
                     Outcome
-                  </th>
-                  <th scope="col" className="hidden px-4 py-2 text-right font-medium md:table-cell">
+                  </Th>
+                  <Th className="hidden px-4 py-2 text-right font-medium md:table-cell">
                     Requested
-                  </th>
+                  </Th>
                 </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
+              </TableHead>
+              <TableBody>
                 {requests.map((request) => (
                   <tr key={request.id} className="align-top">
                     <td className="px-4 py-3">
@@ -142,8 +143,8 @@ export default async function AiActionsPage({ params }: { params: Promise<{ work
                     <td className="hidden whitespace-nowrap px-4 py-3 text-right text-muted-foreground md:table-cell">{formatDateTime(request.createdAt)}</td>
                   </tr>
                 ))}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
           )}
         </div>
       </PageBody>

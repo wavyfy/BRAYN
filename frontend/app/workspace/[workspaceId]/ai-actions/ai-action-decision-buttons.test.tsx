@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { clickInDialog } from '@/components/ui/dialog-test-utils';
 
 const { refresh, approveAiActionRequest, denyAiActionRequest } = vi.hoisted(() => ({
   refresh: vi.fn(),
@@ -15,7 +16,6 @@ import { AiActionDecisionButtons, DEFAULT_APPROVE_CONFIRMATION } from './ai-acti
 describe('AiActionDecisionButtons', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
   });
   afterEach(cleanup);
 
@@ -24,19 +24,21 @@ describe('AiActionDecisionButtons', () => {
     render(<AiActionDecisionButtons workspaceId="ws_1" requestId="req_1" />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
-    await screen.findByRole('button', { name: 'Approve' });
+    expect(approveAiActionRequest).not.toHaveBeenCalled();
+    await clickInDialog('Approve');
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
 
-    expect(window.confirm).toHaveBeenCalled();
     expect(approveAiActionRequest).toHaveBeenCalledWith('ws_1', 'req_1');
-    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('does not approve when the user cancels the confirmation', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(false);
     render(<AiActionDecisionButtons workspaceId="ws_1" requestId="req_1" />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    await clickInDialog('Cancel');
 
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(approveAiActionRequest).not.toHaveBeenCalled();
     expect(refresh).not.toHaveBeenCalled();
   });
@@ -46,11 +48,10 @@ describe('AiActionDecisionButtons', () => {
     render(<AiActionDecisionButtons workspaceId="ws_1" requestId="req_1" />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Deny' }));
-    await screen.findByRole('button', { name: 'Deny' });
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
 
-    expect(window.confirm).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).toBeNull();
     expect(denyAiActionRequest).toHaveBeenCalledWith('ws_1', 'req_1');
-    expect(refresh).toHaveBeenCalledTimes(1);
   });
 
   it('shows an inline error and re-enables the buttons when approve fails', async () => {
@@ -58,22 +59,24 @@ describe('AiActionDecisionButtons', () => {
     render(<AiActionDecisionButtons workspaceId="ws_1" requestId="req_1" />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
+    await clickInDialog('Approve');
     await screen.findByText('Could not approve right now. Please try again.');
 
     expect(refresh).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Approve' }).hasAttribute('disabled')).toBe(false);
   });
 
-  it('uses the generic confirmation by default and an action-specific one when given', () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(false);
+  it('uses the generic confirmation by default and an action-specific one when given', async () => {
     render(<AiActionDecisionButtons workspaceId="ws_1" requestId="req_1" />);
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
-    expect(window.confirm).toHaveBeenLastCalledWith(DEFAULT_APPROVE_CONFIRMATION);
+    expect((await screen.findByRole('dialog')).textContent).toContain(DEFAULT_APPROVE_CONFIRMATION);
+    await clickInDialog('Cancel');
     cleanup();
 
     render(<AiActionDecisionButtons workspaceId="ws_1" requestId="req_2" confirmMessage="Custom wording." />);
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
-    expect(window.confirm).toHaveBeenLastCalledWith('Custom wording.');
+    expect((await screen.findByRole('dialog')).textContent).toContain('Custom wording.');
+    await clickInDialog('Cancel');
     expect(approveAiActionRequest).not.toHaveBeenCalled();
   });
 });
