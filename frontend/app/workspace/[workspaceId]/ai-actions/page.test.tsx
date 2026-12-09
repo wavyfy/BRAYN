@@ -41,7 +41,7 @@ describe('AiActionsPage', () => {
 
     render(await AiActionsPage({ params: Promise.resolve({ workspaceId: 'ws_1' }) }));
 
-    expect(screen.getByText('No AI actions have been requested yet.')).toBeTruthy();
+    expect(screen.getByText(/No AI actions have been requested yet\./)).toBeTruthy();
   });
 
   it('represents an executed low-risk action', async () => {
@@ -273,5 +273,19 @@ describe('AiActionsPage — order.refund_request (#8, Phase 1 simulation)', () =
     expect((await screen.findByRole('dialog')).textContent).toContain('Approve this action? It will execute immediately.');
     await clickInDialog('Cancel');
     expect(approveAiActionRequest).not.toHaveBeenCalled();
+  });
+
+  it('lists requests awaiting approval first, summarises counts and keeps the time visible on small screens', async () => {
+    const older = { ...pendingRequest, id: 'req_old', action: 'old.pending', createdAt: '2026-01-01T00:00:00.000Z' };
+    const done = { ...older, id: 'req_done', action: 'done.action', approvalState: 'not_required' as const, executionStatus: 'executed' as const, createdAt: '2026-02-01T00:00:00.000Z' };
+    apiFetch.mockResolvedValueOnce([done, older]);
+
+    render(await AiActionsPage({ params: Promise.resolve({ workspaceId: 'ws_1' }) }));
+
+    const rows = screen.getAllByRole('row').slice(1);
+    expect(rows[0]?.textContent).toContain('old pending');
+    expect(rows[1]?.textContent).toContain('done action');
+    expect(screen.getByText(/2 requests · 1 awaiting approval · 0 failed · 0 blocked/)).toBeTruthy();
+    expect(document.querySelectorAll('p.md\\:hidden').length).toBe(2);
   });
 });

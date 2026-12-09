@@ -16,6 +16,7 @@ import {
   DashboardIcon,
   IntegrationsIcon,
   KnowledgeIcon,
+  AskIcon,
   MenuIcon,
   CloseIcon,
   PanelLeftIcon,
@@ -241,6 +242,8 @@ export function WorkspaceShell({
         ...(canViewAutomations(current?.role)
           ? [{ label: 'Automations', href: `${base}/automations`, icon: AutomationsIcon }]
           : []),
+        // Open to every role, like the backend endpoint (Doc28: all roles may use the Merchant Business Analyst).
+        { label: 'Ask BRAYN', href: `${base}/analyst`, icon: AskIcon },
         { label: 'Knowledge', href: `${base}/knowledge`, icon: KnowledgeIcon },
         ...(canManage
           ? [{ label: 'AI Actions', href: `${base}/ai-actions`, icon: ShieldIcon }]
@@ -252,7 +255,10 @@ export function WorkspaceShell({
       items: [{ label: 'Integrations', href: `${base}/integrations`, icon: IntegrationsIcon }],
     },
     // Open to every role: the team list and appearance are not role-gated; management inside is.
-    { label: 'Manage', items: [{ label: 'Settings', href: `${base}/settings`, icon: SettingsIcon }] },
+    {
+      label: 'Manage',
+      items: [{ label: 'Settings', href: `${base}/settings`, icon: SettingsIcon }],
+    },
   ];
 
   function isActive(item: NavItem) {

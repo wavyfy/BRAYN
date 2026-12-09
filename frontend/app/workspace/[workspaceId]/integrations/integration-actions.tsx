@@ -45,6 +45,21 @@ function formatDate(value: string | null): string {
   return value ? new Date(value).toLocaleString() : '—';
 }
 
+/**
+ * Recovery advice per supported provider. Disconnecting only clears the stored credentials (imported data stays),
+ * and Shopify reconnects through its own authorization, so each provider gets its own wording. Any other provider
+ * gets no generic instruction: disconnecting it (e.g. website tracking) could break a live setup.
+ */
+function RecoveryGuidance({ provider }: { provider: string }) {
+  let text: string | null = null;
+  if (provider === 'shopify') {
+    text = 'To recover: choose Start import to try again. If it keeps failing, disconnect Shopify and connect it again — you will authorize BRAYN in Shopify again. Data already imported stays in BRAYN.';
+  } else if (provider === 'woocommerce') {
+    text = 'To recover: choose Start import to try again. If it keeps failing, check that your store is reachable and your API keys are still valid; reconnecting means entering your store URL and keys again.';
+  }
+  return text ? <p className="text-[13px] text-muted-foreground">{text}</p> : null;
+}
+
 /** Connected-state controls: start import, show import/sync status and errors, disconnect. */
 export function IntegrationActions({
   workspaceId,
@@ -101,6 +116,7 @@ export function IntegrationActions({
         </div>
       </dl>
       {lastSyncError && <ErrorText>The last sync with {providerLabel} did not finish. Store data in BRAYN may be out of date.</ErrorText>}
+      {(status === 'error' || lastSyncError) && <RecoveryGuidance provider={provider} />}
 
       {guidance && (
         <div className={cn('rounded-md px-3 py-2 text-sm', needsAttention ? 'bg-warning/[0.07] ring-1 ring-inset ring-warning/30' : 'bg-subtle')}>
