@@ -47,6 +47,10 @@ describe.each(['light', 'dark'] as const)('%s theme contrast', (theme) => {
     for (const surface of on) expect(contrast(rgb(theme, text), rgb(theme, surface)), `${text} on ${surface}`).toBeGreaterThanOrEqual(4.5);
   });
 
+  it('ink-foreground and ink-muted text reach 4.5:1 on the ink surface', () => {
+    for (const text of ['ink-foreground', 'ink-muted']) expect(contrast(rgb(theme, text), rgb(theme, 'ink')), text).toBeGreaterThanOrEqual(4.5);
+  });
+
   it('faded foreground text used in the app still reaches 4.5:1', () => {
     const alphas = [...new Set(appSource.flatMap(({ text }) => [...text.matchAll(/text-foreground\/(\d+)/g)].map((m) => Number(m[1]) / 100)))];
     for (const alpha of alphas)

@@ -51,28 +51,32 @@ export default async function CustomersPage(props: {
             Customer erased. Their records and orders were permanently deleted, and their identifiers are blocked from re-import.
           </p>
         )}
-        <form method="GET" className="flex flex-wrap items-center gap-2" role="search">
-          <div className="relative w-full max-w-sm">
-            <SearchIcon className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-            <Input type="search" name="search" aria-label="Search customers by email" placeholder="Search by email…" defaultValue={search} className="pl-8" />
+        <div className="overflow-hidden rounded-xl border border-border bg-surface shadow-panel">
+          <div className="border-b border-border bg-subtle/40 px-4 py-3">
+            <form method="GET" className="flex items-center gap-2" role="search">
+              <div className="relative min-w-0 flex-1 sm:max-w-md">
+                <SearchIcon className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                <Input type="search" name="search" aria-label="Search customers by email" placeholder="Search by email…" defaultValue={search} className="pl-8" />
+              </div>
+              <Button type="submit" variant="secondary">
+                Search
+              </Button>
+              {search && (
+                <Link href="?" className="inline-flex min-h-9 items-center whitespace-nowrap px-1 text-[13px] text-muted-foreground hover:text-foreground">
+                  Clear search
+                </Link>
+              )}
+            </form>
+            <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+              {/* The list API only matches the email address, so say so rather than imply name search. */}
+              <p className="text-xs text-muted-foreground">Search matches email addresses only.</p>
+              <p className="text-[13px] tabular-nums text-muted-foreground">
+                {search ? <>Results for &ldquo;{search}&rdquo;</> : 'All customers'}
+                {result.customers.length > 0 && ` · page ${page}, ${result.customers.length} shown`}
+              </p>
+            </div>
           </div>
-          <Button type="submit" variant="secondary">
-            Search
-          </Button>
-          {search && (
-            <Link href="?" className="inline-flex min-h-9 items-center px-1 text-[13px] text-muted-foreground hover:text-foreground">
-              Clear search
-            </Link>
-          )}
-        </form>
-        {/* The list API only matches the email address, so say so rather than imply name search. */}
-        <p className="mt-2 text-xs text-muted-foreground">Search matches email addresses only.</p>
-        <p className="mt-3 text-[13px] text-muted-foreground">
-          {search ? <>Results for &ldquo;{search}&rdquo;</> : 'All customers'}
-          {result.customers.length > 0 && ` · page ${page}, ${result.customers.length} shown`}
-        </p>
 
-        <div className="mt-4 overflow-hidden rounded-xl border border-border bg-surface shadow-panel">
           {result.customers.length === 0 ? (
             <EmptyState
               title={page > 1 ? 'No more customers' : search ? 'No matches' : 'No customers yet'}
@@ -118,7 +122,7 @@ export default async function CustomersPage(props: {
                   const href = `/workspace/${params.workspaceId}/customers/${customer.canonicalCustomerId}`;
                   return (
                     <tr key={customer.canonicalCustomerId} className="group relative transition-colors hover:bg-subtle/60">
-                      <td className="px-4 py-2.5">
+                      <td className="px-4 py-2">
                         <Link href={href} className="flex items-center gap-3 font-medium text-foreground after:absolute after:inset-0 focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-inset focus-visible:after:ring-focus">
                           <Avatar name={customerName(customer)} size="sm" />
                           <span className="min-w-0 [overflow-wrap:anywhere]">
@@ -130,8 +134,8 @@ export default async function CustomersPage(props: {
                           </span>
                         </Link>
                       </td>
-                      <td className="hidden px-4 py-2.5 text-muted-foreground [overflow-wrap:anywhere] lg:table-cell">{customer.email}</td>
-                      <td className="px-4 py-2.5 text-right">
+                      <td className="hidden px-4 py-2 text-muted-foreground [overflow-wrap:anywhere] lg:table-cell">{customer.email}</td>
+                      <td className="px-4 py-2 text-right">
                         <ChevronRightIcon className="ml-auto h-4 w-4 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground" />
                       </td>
                     </tr>

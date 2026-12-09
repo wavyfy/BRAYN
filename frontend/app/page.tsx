@@ -37,7 +37,7 @@ export default async function HomePage() {
       </div>
 
       <div className="mx-auto w-full max-w-md flex-1 px-6 pb-16 pt-[12vh]">
-        <h1 className="text-xl font-semibold tracking-tight text-foreground">{workspaces.length === 0 ? 'Create your workspace' : 'Choose a workspace'}</h1>
+        <h1 className="font-display text-[28px] font-medium leading-9 tracking-[-0.01em] text-foreground">{workspaces.length === 0 ? 'Create your workspace' : 'Choose a workspace'}</h1>
         <p className="mt-1 text-[13px] text-muted-foreground">
           {workspaces.length === 0 ? "You don't belong to a workspace yet." : 'Your workspaces'}
         </p>

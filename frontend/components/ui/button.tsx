@@ -19,7 +19,7 @@ export type ButtonSize = keyof typeof buttonSizeClasses;
 /** Shared class builder so non-`<button>` elements (e.g. a `<Link>` styled as a button) can match exactly. */
 export function buttonClassName(variant: ButtonVariant = 'primary', size: ButtonSize = 'default', className?: string) {
   return cn(
-    'inline-flex shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded-lg font-medium transition-colors duration-150',
+    'inline-flex shrink-0 cursor-pointer items-center justify-center whitespace-nowrap rounded-lg font-medium transition duration-150 active:translate-y-px',
     'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-1 focus-visible:ring-offset-surface',
     'disabled:pointer-events-none disabled:opacity-50',
     buttonVariantClasses[variant],

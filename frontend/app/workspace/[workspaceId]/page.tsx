@@ -3,6 +3,7 @@ import { apiFetch, ApiError } from '@/lib/api';
 import { ImportantPendingActions, type NotificationsPage } from './important-pending-actions';
 import { OnboardingChecklist } from './onboarding-checklist';
 import { NeedsAttention } from './needs-attention';
+import { BriefingBand } from './briefing-band';
 import { formatAmount, AMOUNT_UNIT_NOTE } from '@/lib/money';
 import { integrationStatusSummary } from '@/lib/dashboard-insights';
 import {
@@ -140,8 +141,6 @@ export default async function WorkspacePage(props: { params: Promise<{ workspace
       )
     : null;
   const onboarding = deriveOnboarding(dashboard.integrations, commerceImport);
-  const { byPriority } = dashboard.openOpportunities;
-  const urgent = (byPriority.critical ?? 0) + (byPriority.high ?? 0);
 
   return (
     <main>
@@ -157,40 +156,28 @@ export default async function WorkspacePage(props: { params: Promise<{ workspace
         }
       />
 
-      <PageBody className="space-y-8">
-        <OnboardingChecklist workspaceId={workspace.id} state={onboarding} canManage={canManage} />
+      <PageBody className="space-y-6">
+        {/* While setup is unfinished the guide leads; afterwards its optional next steps move to the rail. */}
+        {!onboarding.complete && <OnboardingChecklist workspaceId={workspace.id} state={onboarding} canManage={canManage} />}
 
-        <MetricStrip>
-          <Metric label="Customers" value={dashboard.customersCount} />
-          <Metric label="Orders" value={dashboard.commerce.ordersCount} />
-          <Metric
-            label="Order value"
-            value={formatAmount(dashboard.commerce.totalSpent)}
-            hint="Currency not recorded"
-          />
-          <Metric
-            label="Open opportunities"
-            value={dashboard.openOpportunities.total}
-            hint={urgent > 0 ? `${urgent} critical or high priority` : undefined}
-          />
-          <Metric label="Active recommendations" value={dashboard.activeRecommendationsCount} />
-        </MetricStrip>
+        <BriefingBand workspaceId={workspace.id} dashboard={dashboard} showCustomerLinks={showCustomerLinks} />
 
-        <p className="-mt-5 text-xs text-muted-foreground">{AMOUNT_UNIT_NOTE}</p>
+        <div>
+          <MetricStrip className="sm:grid-cols-2 lg:grid-cols-4">
+            <Metric label="Customers" value={dashboard.customersCount} />
+            <Metric label="Orders" value={dashboard.commerce.ordersCount} />
+            <Metric label="Order value" value={formatAmount(dashboard.commerce.totalSpent)} hint="Currency not recorded" />
+            <Metric label="Active recommendations" value={dashboard.activeRecommendationsCount} />
+          </MetricStrip>
+          <p className="mt-2 text-xs text-muted-foreground">{AMOUNT_UNIT_NOTE}</p>
+        </div>
 
-        <NeedsAttention
-          workspaceId={workspace.id}
-          dashboard={dashboard}
-          showCustomerLinks={showCustomerLinks}
-        />
+        <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+          <div className="min-w-0 space-y-5">
+            <NeedsAttention workspaceId={workspace.id} dashboard={dashboard} showCustomerLinks={showCustomerLinks} />
 
-        <ImportantPendingActions
-          workspaceId={workspace.id}
-          notifications={notifications}
-          showCustomerLinks={showCustomerLinks}
-        />
+            <ImportantPendingActions workspaceId={workspace.id} notifications={notifications} showCustomerLinks={showCustomerLinks} />
 
-        <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
           <Card className="p-5">
             <SectionHeader
               title="Revenue opportunities by priority"
@@ -219,7 +206,9 @@ export default async function WorkspacePage(props: { params: Promise<{ workspace
               />
             </div>
           </Card>
+          </div>
 
+          <div className="min-w-0 space-y-5 xl:sticky xl:top-4">
           <Card className="p-5">
             <SectionHeader
               title="Connected sources"
@@ -274,6 +263,8 @@ export default async function WorkspacePage(props: { params: Promise<{ workspace
               </ul>
             )}
           </Card>
+          {onboarding.complete && <OnboardingChecklist workspaceId={workspace.id} state={onboarding} canManage={canManage} />}
+          </div>
         </div>
       </PageBody>
     </main>

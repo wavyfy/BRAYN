@@ -28,6 +28,9 @@ const config: Config = {
         danger: token('danger'),
         info: token('info'),
         focus: token('focus'),
+        ink: token('ink'),
+        'ink-foreground': token('ink-foreground'),
+        'ink-muted': token('ink-muted'),
       },
       /* Two elevation levels: panels sit just above the canvas; the canvas and popovers float. Per theme, in globals.css. */
       boxShadow: {
@@ -36,6 +39,7 @@ const config: Config = {
       },
       fontFamily: {
         sans: ['var(--font-inter)', 'ui-sans-serif', 'system-ui', 'sans-serif'],
+        display: ['var(--font-display)', 'Georgia', 'Cambria', 'serif'],
       },
     },
   },

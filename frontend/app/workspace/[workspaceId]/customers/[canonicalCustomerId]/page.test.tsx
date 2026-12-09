@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { describe, expect, it, vi, afterEach, beforeEach } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 
 const { apiFetch } = vi.hoisted(() => ({ apiFetch: vi.fn() }));
 vi.mock('@/lib/api', async () => {
@@ -286,7 +286,9 @@ describe('CustomerDetailPage — Revenue opportunities & risk (Phase 6)', () => 
     const titles = screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent);
     expect(titles).toEqual(['VIP recognition', 'Upsell']);
     expect(screen.getByText('2 open')).toBeTruthy();
-    expect(screen.getAllByText('Recognize this customer with a VIP perk.')).toHaveLength(1);
+    // Once in the opportunities list; the Next best action card repeats the top one on purpose.
+    expect(within(document.getElementById('opportunities')!).getAllByText('Recognize this customer with a VIP perk.')).toHaveLength(1);
+    expect(screen.getByText('Next best action')).toBeTruthy();
     expect(screen.getByText('Recommended next step')).toBeTruthy();
     expect(screen.getAllByRole('button', { name: 'Dismiss' })).toHaveLength(1);
   });

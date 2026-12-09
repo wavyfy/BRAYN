@@ -1,6 +1,7 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import Link from 'next/link';
+import { useEffect, useRef, useState } from 'react';
 import { askMerchantBusinessAnalyst } from '@/app/actions';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
@@ -9,8 +10,8 @@ import { ErrorText } from '@/components/ui/alert';
 import { Skeleton } from '@/components/ui/skeleton';
 import { AnswerMarkdown } from '../customers/[canonicalCustomerId]/answer-markdown';
 
-/** Examples that only fill the box. They map to what the analyst is always given without a customer: the Knowledge & Policy Store. */
-const EXAMPLE_QUESTIONS = [
+/** Used when the workspace has no entries yet: they map to what the analyst is always given without a customer, the Knowledge & Policy Store. */
+const FALLBACK_SUGGESTIONS = [
   'What is our return policy?',
   'Summarise the policies BRAYN knows about.',
   'Which of our policies mention shipping?',
@@ -19,131 +20,179 @@ const EXAMPLE_QUESTIONS = [
 /** BRAYN stores no currency code, so say so if the model's own wording includes a symbol. */
 const CURRENCY_SYMBOL = /[$€£¥₹]/;
 
-/** Workspace-level Merchant Business Analyst question box. Calls the existing `ask` endpoint with no customerId. */
-export function WorkspaceAnalystForm({ workspaceId }: { workspaceId: string }) {
-  const [question, setQuestion] = useState('');
-  const [asked, setAsked] = useState<string | null>(null);
-  const [answer, setAnswer] = useState<string | null>(null);
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const questionRef = useRef<HTMLTextAreaElement>(null);
+type Turn = { id: number; question: string; status: 'pending' | 'done' | 'error'; answer?: string };
 
-  const submit = async (retryOf?: string) => {
-    const submitted = (retryOf ?? question).trim();
-    if (!submitted || pending) return;
-    setPending(true);
-    setError(null);
-    setAnswer(null);
-    setAsked(submitted);
+export type KnowledgeCounts = { knowledge: number; policies: number };
+
+/** Workspace-level Merchant Business Analyst: a session-only transcript with a docked composer. Calls the existing `ask` endpoint with no customerId. */
+export function WorkspaceAnalystForm({
+  workspaceId,
+  suggestions = FALLBACK_SUGGESTIONS,
+  counts = null,
+}: {
+  workspaceId: string;
+  /** Questions built from the workspace's own entry titles (server-side), so the chips are about real content. */
+  suggestions?: string[];
+  counts?: KnowledgeCounts | null;
+}) {
+  const [question, setQuestion] = useState('');
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const nextId = useRef(1);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+  const lastTurnRef = useRef<HTMLDivElement>(null);
+  const pending = turns.some((turn) => turn.status === 'pending');
+
+  useEffect(() => {
+    lastTurnRef.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
+  }, [turns]);
+
+  const run = async (id: number, text: string) => {
     try {
-      setAnswer((await askMerchantBusinessAnalyst(workspaceId, submitted)).answer);
+      const { answer } = await askMerchantBusinessAnalyst(workspaceId, text);
+      setTurns((all) => all.map((turn) => (turn.id === id ? { ...turn, status: 'done', answer } : turn)));
     } catch {
-      setError(
-        'BRAYN couldn’t answer this question right now. Your question is still in the box — try again in a moment.',
-      );
-    } finally {
-      setPending(false);
+      setTurns((all) => all.map((turn) => (turn.id === id ? { ...turn, status: 'error' } : turn)));
     }
   };
 
-  return (
-    <div className="overflow-hidden rounded-xl border border-border bg-surface shadow-panel">
-      <div className="px-4 py-4">
-        <p className="mb-3 text-[13px] text-muted-foreground">
-          Ask BRAYN answers only from the knowledge entries and policies you have added. It does not look at customer, order or revenue data from this page.
-        </p>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void submit();
-          }}
-        >
-          <Label htmlFor="analyst-question">Your question</Label>
-          <Textarea
-            ref={questionRef}
-            id="analyst-question"
-            value={question}
-            onChange={(e) => setQuestion(e.target.value)}
-            placeholder="Ask about your business policies and knowledge…"
-            rows={3}
-            maxLength={2000}
-            required
-            disabled={pending}
-            className="mt-1.5 resize-none"
-          />
-          <div className="mt-2 flex items-center justify-between gap-3">
-            <p className="text-xs text-muted-foreground">{question.length}/2000</p>
-            <Button type="submit" size="sm" disabled={pending}>
-              {pending ? 'Analyzing…' : 'Ask BRAYN'}
-            </Button>
-          </div>
-        </form>
+  const submit = () => {
+    const text = question.trim();
+    if (!text || pending) return;
+    const id = nextId.current++;
+    setTurns((all) => [...all, { id, question: text, status: 'pending' }]);
+    setQuestion('');
+    void run(id, text);
+  };
 
-        {!asked && (
-          <div className="mt-3 flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 text-xs text-muted-foreground">Try</span>
-            {EXAMPLE_QUESTIONS.map((example) => (
-              <button
-                key={example}
-                type="button"
-                onClick={() => {
-                  setQuestion(example);
-                  questionRef.current?.focus();
-                }}
-                className="min-h-9 cursor-pointer rounded-lg border border-border px-2.5 py-1 text-left text-xs text-foreground/75 transition-colors hover:border-border-strong hover:bg-subtle hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
-              >
-                {example}
-              </button>
-            ))}
-          </div>
+  const retry = (turn: Turn) => {
+    if (pending) return;
+    setTurns((all) => all.map((t) => (t.id === turn.id ? { ...t, status: 'pending' } : t)));
+    void run(turn.id, turn.question);
+  };
+
+  const total = counts ? counts.knowledge + counts.policies : null;
+
+  return (
+    <div className="flex flex-col gap-6">
+      <div aria-live="polite" className="space-y-6">
+        {turns.length === 0 && (
+          <section className="rounded-2xl border border-border bg-surface p-6 shadow-panel">
+            <h2 className="font-display text-[22px] font-normal leading-8 text-foreground">What would you like to know?</h2>
+            <p className="mt-2 text-[13px] leading-5 text-muted-foreground">
+              Ask BRAYN answers only from the knowledge entries and policies you have added. It does not look at customer, order or revenue data from this page.
+            </p>
+            {counts && (
+              <p className="mt-3 text-xs tabular-nums text-muted-foreground">
+                {total === 0 ? (
+                  <>
+                    Nothing added yet.{' '}
+                    <Link href={`/workspace/${workspaceId}/knowledge`} className="underline underline-offset-2 hover:text-foreground">
+                      Add knowledge or a policy
+                    </Link>{' '}
+                    so answers have something to draw on.
+                  </>
+                ) : (
+                  <>
+                    Drawing on {counts.knowledge} knowledge {counts.knowledge === 1 ? 'entry' : 'entries'} · {counts.policies} {counts.policies === 1 ? 'policy' : 'policies'}
+                  </>
+                )}
+              </p>
+            )}
+            <div className="mt-5 flex flex-wrap items-center gap-2">
+              <span className="mr-1 text-[11px] font-medium uppercase tracking-[0.08em] text-muted-foreground">Try</span>
+              {suggestions.map((suggestion) => (
+                <button
+                  key={suggestion}
+                  type="button"
+                  onClick={() => {
+                    setQuestion(suggestion);
+                    composerRef.current?.focus();
+                  }}
+                  className="min-h-9 cursor-pointer rounded-lg border border-border bg-surface px-3 py-1.5 text-left text-[13px] text-foreground/80 transition duration-150 hover:border-border-strong hover:bg-subtle hover:text-foreground active:translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus max-md:min-h-11"
+                >
+                  {suggestion}
+                </button>
+              ))}
+            </div>
+          </section>
         )}
 
-        <div aria-live="polite">
-          {asked && (
-            <div className="mt-5">
-              <p className="text-xs text-muted-foreground">You asked</p>
-              <p className="mt-0.5 text-[13px] font-medium text-foreground [overflow-wrap:anywhere]">
-                {asked}
-              </p>
-              <div className="mt-4 border-l-2 border-accent pl-4">
-                <p className="text-xs font-medium text-accent">BRAYN analysis</p>
-                <div className="mt-2">
-                  {pending && (
-                    <div
-                      role="status"
-                      aria-label="BRAYN is analyzing your question"
-                      className="space-y-2.5"
-                    >
-                      <Skeleton className="h-3.5 w-full" />
-                      <Skeleton className="h-3.5 w-11/12" />
-                      <Skeleton className="h-3.5 w-2/3" />
-                    </div>
-                  )}
-                  {error && (
-                    <div className="flex flex-wrap items-center gap-3">
-                      <ErrorText>{error}</ErrorText>
-                      <Button size="sm" variant="secondary" onClick={() => void submit(asked)}>
-                        Try again
-                      </Button>
-                    </div>
-                  )}
-                  {answer && (
-                    <>
-                      <AnswerMarkdown source={answer} />
-                      {CURRENCY_SYMBOL.test(answer) && (
-                        <p className="mt-3 text-xs text-muted-foreground">
-                          BRAYN doesn’t record a currency for amounts yet — any currency symbol
-                          above is the analyst’s wording.
-                        </p>
-                      )}
-                    </>
-                  )}
-                </div>
+        {turns.map((turn, index) => (
+          <div key={turn.id} ref={index === turns.length - 1 ? lastTurnRef : undefined} className="space-y-4">
+            <div className="flex justify-end">
+              <p className="max-w-[85%] rounded-2xl rounded-br-md bg-subtle px-4 py-2.5 text-[14px] leading-6 text-foreground [overflow-wrap:anywhere]">{turn.question}</p>
+            </div>
+            <div className="border-l-2 border-accent pl-4">
+              <p className="text-[11px] font-medium uppercase tracking-[0.08em] text-accent">BRAYN analysis</p>
+              <div className="mt-2">
+                {turn.status === 'pending' && (
+                  <div role="status" aria-label="BRAYN is analyzing your question" className="space-y-2.5">
+                    <Skeleton className="h-3.5 w-full" />
+                    <Skeleton className="h-3.5 w-11/12" />
+                    <Skeleton className="h-3.5 w-2/3" />
+                  </div>
+                )}
+                {turn.status === 'error' && (
+                  <div className="flex flex-wrap items-center gap-3">
+                    <ErrorText>BRAYN couldn’t answer this question right now. Try again in a moment.</ErrorText>
+                    <Button size="sm" variant="secondary" onClick={() => retry(turn)} disabled={pending}>
+                      Try again
+                    </Button>
+                  </div>
+                )}
+                {turn.status === 'done' && turn.answer && (
+                  <>
+                    <AnswerMarkdown source={turn.answer} />
+                    {CURRENCY_SYMBOL.test(turn.answer) && (
+                      <p className="mt-3 text-xs text-muted-foreground">
+                        BRAYN doesn’t record a currency for amounts yet — any currency symbol above is the analyst’s wording.
+                      </p>
+                    )}
+                  </>
+                )}
               </div>
             </div>
-          )}
-        </div>
+          </div>
+        ))}
       </div>
+
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          submit();
+        }}
+        className="sticky bottom-4 z-10 rounded-2xl border border-border bg-surface p-3 shadow-raised"
+      >
+        <Label htmlFor="analyst-question" className="sr-only">
+          Your question
+        </Label>
+        <Textarea
+          ref={composerRef}
+          id="analyst-question"
+          value={question}
+          onChange={(e) => setQuestion(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+              e.preventDefault();
+              submit();
+            }
+          }}
+          placeholder="Ask about your business policies and knowledge…"
+          rows={2}
+          maxLength={2000}
+          disabled={pending}
+          className="resize-none border-0 bg-transparent px-1 shadow-none focus-visible:ring-0"
+        />
+        <div className="mt-1 flex items-center justify-between gap-3">
+          <p className="text-xs text-muted-foreground">
+            <span className="tabular-nums">{question.length}/2000</span>
+            <span className="max-sm:hidden"> · Ctrl/⌘ + Enter to send</span>
+          </p>
+          <Button type="submit" size="sm" disabled={pending || !question.trim()}>
+            {pending ? 'Analyzing…' : 'Ask BRAYN'}
+          </Button>
+        </div>
+      </form>
     </div>
   );
 }

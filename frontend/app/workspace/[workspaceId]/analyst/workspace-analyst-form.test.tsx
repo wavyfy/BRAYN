@@ -24,12 +24,36 @@ describe('WorkspaceAnalystForm', () => {
     expect(askMerchantBusinessAnalyst).toHaveBeenCalledWith('ws_1', 'What is our return policy?');
   });
 
-  it('keeps the question and shows a plain error when the analyst fails', async () => {
+  it('keeps the question in the transcript and shows a plain error when the analyst fails', async () => {
     askMerchantBusinessAnalyst.mockRejectedValueOnce(new Error('boom'));
     render(<WorkspaceAnalystForm workspaceId="ws_1" />);
     ask('Anything?');
     expect(await screen.findByText(/couldn’t answer this question right now/)).toBeTruthy();
-    expect((screen.getByLabelText('Your question') as HTMLTextAreaElement).value).toBe('Anything?');
+    expect(screen.getByText('Anything?')).toBeTruthy();
+  });
+
+  it('keeps earlier turns when a new question is asked, and sends with Ctrl+Enter', async () => {
+    askMerchantBusinessAnalyst.mockResolvedValueOnce({ answer: 'First answer.' }).mockResolvedValueOnce({ answer: 'Second answer.' });
+    render(<WorkspaceAnalystForm workspaceId="ws_1" />);
+    ask('First?');
+    expect(await screen.findByText('First answer.')).toBeTruthy();
+    const box = screen.getByLabelText('Your question');
+    fireEvent.change(box, { target: { value: 'Second?' } });
+    fireEvent.keyDown(box, { key: 'Enter', ctrlKey: true });
+    expect(await screen.findByText('Second answer.')).toBeTruthy();
+    expect(screen.getByText('First answer.')).toBeTruthy();
+    expect(screen.getByText('First?')).toBeTruthy();
+  });
+
+  it('offers suggestions built from the workspace entries and shows the real counts', () => {
+    render(<WorkspaceAnalystForm workspaceId="ws_1" suggestions={['What does our “Returns” policy say?']} counts={{ knowledge: 3, policies: 1 }} />);
+    expect(screen.getByRole('button', { name: 'What does our “Returns” policy say?' })).toBeTruthy();
+    expect(screen.getByText(/Drawing on 3 knowledge entries · 1 policy/)).toBeTruthy();
+  });
+
+  it('points to Knowledge & Policies when nothing has been added', () => {
+    render(<WorkspaceAnalystForm workspaceId="ws_1" counts={{ knowledge: 0, policies: 0 }} />);
+    expect(screen.getByRole('link', { name: 'Add knowledge or a policy' }).getAttribute('href')).toBe('/workspace/ws_1/knowledge');
   });
 
   it('notes that a currency symbol in the answer is not from BRAYN data', async () => {
