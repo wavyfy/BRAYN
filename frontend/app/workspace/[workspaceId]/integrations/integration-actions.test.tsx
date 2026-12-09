@@ -34,6 +34,9 @@ describe('IntegrationActions', () => {
 
     expect(screen.getByText(/The last sync with Shopify did not finish/)).toBeTruthy();
     expect(screen.queryByText(/fetch failed/)).toBeNull();
+    expect(screen.getByText(/To recover: choose Start import/)).toBeTruthy();
+    expect(screen.getByText(/authorize BRAYN in Shopify again/)).toBeTruthy();
+    expect(screen.queryByText(/fresh credentials/)).toBeNull();
   });
 
   it('guides a partial import using only its status and counts', () => {
@@ -183,5 +186,15 @@ describe('IntegrationActions', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
     expect(disconnectIntegration).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['woocommerce', 'WooCommerce', /API keys are still valid/],
+    ['website_tracking', 'Website tracking', null],
+  ])('gives %s its own recovery wording, or none when disconnecting could break a live setup', (provider, label, expected) => {
+    render(<IntegrationActions workspaceId="ws_1" provider={provider} providerLabel={label} status="error" lastSyncedAt={null} lastSyncError="x" latestImport={null} />);
+    if (expected) expect(screen.getByText(expected)).toBeTruthy();
+    else expect(screen.queryByText(/To recover/)).toBeNull();
+    expect(screen.queryByText(/fresh credentials/)).toBeNull();
   });
 });

@@ -95,7 +95,13 @@ function ProviderCard({
         {comingSoon && !isLive ? (
           <p className="text-[13px] text-muted-foreground">Coming soon. {providerLabel} support is being verified with real stores before it opens for new connections.</p>
         ) : !canManage ? (
-          <p className="text-[13px] text-muted-foreground">{isLive ? `Connected. Ask an owner or admin to manage this integration.` : 'Not connected.'}</p>
+          <p className="text-[13px] text-muted-foreground">
+            {status === 'error'
+              ? 'This connection has an error, so store data may be out of date. Ask an owner or admin to fix it.'
+              : isLive
+                ? 'Connected. Ask an owner or admin to manage this integration.'
+                : 'Not connected.'}
+          </p>
         ) : isLive && manage ? (
           manage
         ) : isLive ? (

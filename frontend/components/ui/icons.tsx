@@ -52,6 +52,11 @@ export const KnowledgeIcon = (p: P) => (
     <path d="M4 20.5A2.5 2.5 0 0 1 6.5 18H20v3H6.5M9 8h7" />
   </Icon>
 );
+export const AskIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-6l-5 4v-4H6a2 2 0 0 1-2-2V5Z" />
+  </Icon>
+);
 export const AutomationsIcon = (p: P) => (
   <Icon {...p}>
     <path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z" />

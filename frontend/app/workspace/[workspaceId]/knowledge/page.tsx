@@ -18,13 +18,18 @@ const typeTone: Record<Entry['type'], BadgeTone> = {
 };
 
 /** Doc19 Phase 10 — "Merchant can add business knowledge/policies and see them available to BRAYN." */
-export default async function KnowledgePage({ params }: { params: Promise<{ workspaceId: string }> }) {
-  const { workspaceId } = await params;
+export default async function KnowledgePage(props: {
+  params: Promise<{ workspaceId: string }>;
+  searchParams: Promise<{ type?: string }>;
+}) {
+  const [{ workspaceId }, searchParams] = await Promise.all([props.params, props.searchParams]);
+  // The list endpoint supports `?type=knowledge|policy`; anything else means "all".
+  const type = searchParams.type === 'knowledge' || searchParams.type === 'policy' ? searchParams.type : undefined;
 
   let entries: Entry[], memberships: WorkspaceSummary[];
   try {
     [entries, memberships] = await Promise.all([
-      apiFetch(`/api/v1/workspaces/${workspaceId}/knowledge`),
+      apiFetch(`/api/v1/workspaces/${workspaceId}/knowledge${type ? `?type=${type}` : ''}`),
       apiFetch('/api/v1/users/me/workspaces'),
     ]);
   } catch (error) {
@@ -47,13 +52,25 @@ export default async function KnowledgePage({ params }: { params: Promise<{ work
           <section>
             <SectionHeader
               title="Entries"
-              count={entries.length > 0 ? `${entries.length - policies} knowledge · ${policies} polic${policies === 1 ? 'y' : 'ies'}` : undefined}
+              count={entries.length > 0 ? (type ? `${entries.length} ${type === 'policy' ? (entries.length === 1 ? 'policy' : 'policies') : 'knowledge'}` : `${entries.length - policies} knowledge · ${policies} polic${policies === 1 ? 'y' : 'ies'}`) : undefined}
             />
+            <nav aria-label="Filter entries by type" className="mt-3 flex flex-wrap gap-2">
+              {([[undefined, 'All'], ['knowledge', 'Knowledge'], ['policy', 'Policies']] as const).map(([value, label]) => (
+                <Link
+                  key={label}
+                  href={value ? `?type=${value}` : '?'}
+                  aria-current={type === value ? 'page' : undefined}
+                  className={`inline-flex min-h-9 items-center rounded-lg border px-3 text-[13px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus ${type === value ? 'border-border-strong bg-subtle font-medium text-foreground' : 'border-border text-muted-foreground hover:bg-subtle hover:text-foreground'}`}
+                >
+                  {label}
+                </Link>
+              ))}
+            </nav>
             <div className="mt-3 overflow-hidden rounded-xl border border-border bg-surface shadow-panel">
               {entries.length === 0 ? (
                 <EmptyState
                   title="Nothing here yet"
-                  message={`No knowledge or policy entries yet${canManage ? ' — add one to give BRAYN context about your business.' : '.'}`}
+                  message={`No ${type === 'policy' ? 'policy' : type === 'knowledge' ? 'knowledge' : 'knowledge or policy'} entries yet${canManage ? ' — add one to give BRAYN context about your business.' : '.'}`}
                 />
               ) : (
                 <ul className="divide-y divide-border">

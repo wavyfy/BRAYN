@@ -92,7 +92,14 @@ export default async function AiActionsPage({ params }: { params: Promise<{ work
     throw error;
   }
 
-  const pending = requests.filter((request) => request.approvalState === 'pending').length;
+  // Decisions waiting on a human come first; each group stays newest-first (the API order is not relied on).
+  const ordered = [...requests].sort(
+    (a, b) =>
+      Number(b.approvalState === 'pending') - Number(a.approvalState === 'pending') || Date.parse(b.createdAt) - Date.parse(a.createdAt),
+  );
+  const pending = ordered.filter((request) => request.approvalState === 'pending').length;
+  const failed = requests.filter((request) => request.executionStatus === 'failed').length;
+  const blocked = requests.filter((request) => request.executionStatus.startsWith('blocked_') && request.approvalState !== 'pending').length;
 
   return (
     <main>
@@ -103,9 +110,15 @@ export default async function AiActionsPage({ params }: { params: Promise<{ work
       />
 
       <PageBody>
+        {requests.length > 0 && (
+          <p className="mb-3 text-[13px] text-muted-foreground">
+            {requests.length} {requests.length === 1 ? 'request' : 'requests'} · {pending} awaiting approval · {failed} failed · {blocked} blocked. Each decision is
+            recorded with its risk and outcome.
+          </p>
+        )}
         <div className="overflow-hidden rounded-xl border border-border bg-surface shadow-panel">
           {requests.length === 0 ? (
-            <EmptyState title="No AI actions yet" message="No AI actions have been requested yet." />
+            <EmptyState title="No AI actions yet" message="No AI actions have been requested yet. When BRAYN or a tool asks to take an action, it appears here with its risk, approval and outcome." />
           ) : (
             <Table>
               <TableHead>
@@ -125,7 +138,7 @@ export default async function AiActionsPage({ params }: { params: Promise<{ work
                 </tr>
               </TableHead>
               <TableBody>
-                {requests.map((request) => (
+                {ordered.map((request) => (
                   <tr key={request.id} className="align-top">
                     <td className="px-4 py-3">
                       <span className="font-medium capitalize text-foreground">{request.action.replace(/[._]/g, ' ')}</span>
@@ -139,6 +152,8 @@ export default async function AiActionsPage({ params }: { params: Promise<{ work
                     </td>
                     <td className="px-4 py-3">
                       <StatusBadge tone={outcomeTone(request)}>{describeOutcome(request)}</StatusBadge>
+                      {/* Below md the Requested column is hidden, so the time stays visible here. */}
+                      <p className="mt-1 text-xs text-muted-foreground md:hidden">{formatDateTime(request.createdAt)}</p>
                     </td>
                     <td className="hidden whitespace-nowrap px-4 py-3 text-right text-muted-foreground md:table-cell">{formatDateTime(request.createdAt)}</td>
                   </tr>
