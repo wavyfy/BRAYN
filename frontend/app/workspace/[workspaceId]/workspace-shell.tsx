@@ -19,6 +19,7 @@ import {
   MenuIcon,
   CloseIcon,
   PanelLeftIcon,
+  SettingsIcon,
   ShieldIcon,
 } from '@/components/ui/icons';
 
@@ -250,6 +251,8 @@ export function WorkspaceShell({
       label: 'Data',
       items: [{ label: 'Integrations', href: `${base}/integrations`, icon: IntegrationsIcon }],
     },
+    // Open to every role: the team list and appearance are not role-gated; management inside is.
+    { label: 'Manage', items: [{ label: 'Settings', href: `${base}/settings`, icon: SettingsIcon }] },
   ];
 
   function isActive(item: NavItem) {

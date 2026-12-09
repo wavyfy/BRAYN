@@ -1,13 +1,9 @@
 import Link from 'next/link';
 import { apiFetch, ApiError } from '@/lib/api';
-import { RenameWorkspaceForm } from './rename-workspace-form';
 import { ImportantPendingActions, type NotificationsPage } from './important-pending-actions';
 import { OnboardingChecklist } from './onboarding-checklist';
 import { deriveOnboarding, SUPPORTED_COMMERCE_PLATFORMS, type OnboardingImportRun } from '@/lib/onboarding';
-import { AddMemberForm } from './add-member-form';
-import { MemberRowActions } from './member-row-actions';
 import { Card } from '@/components/ui/card';
-import { RoleBadge } from '@/components/ui/badge';
 import { ApiErrorState } from '@/components/api-error-state';
 import { PageBody, PageHeader } from '@/components/ui/page-header';
 import { Metric, MetricStrip } from '@/components/ui/metric';
@@ -17,12 +13,10 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { LinkButton } from '@/components/ui/link-button';
 import { ArrowRightIcon } from '@/components/ui/icons';
 import { canViewCustomers } from '@/lib/access';
-import { formatDate, formatDateTime, formatRelative, providerLabel } from '@/lib/format';
+import { formatDateTime, formatRelative, providerLabel } from '@/lib/format';
 
 type Workspace = { id: string; name: string; createdAt: string };
 type WorkspaceSummary = { id: string; name: string; role: string };
-type Membership = { id: string; userId: string; role: string };
-type CurrentUser = { id: string };
 type Priority = 'critical' | 'high' | 'medium' | 'low';
 
 type DashboardSummary = {
@@ -96,14 +90,12 @@ function OpportunityBreakdown({
 /** Doc 19 Phase 2 Visible Result — "See workspace state" and "manage basic workspace settings"; doc11 Merchant Dashboard. */
 export default async function WorkspacePage(props: { params: Promise<{ workspaceId: string }> }) {
   const params = await props.params;
-  let workspace: Workspace, memberships: WorkspaceSummary[], members: Membership[], currentUser: CurrentUser, dashboard: DashboardSummary;
+  let workspace: Workspace, memberships: WorkspaceSummary[], dashboard: DashboardSummary;
   let notifications: NotificationsPage | null;
   try {
-    [workspace, memberships, members, currentUser, dashboard, notifications] = await Promise.all([
+    [workspace, memberships, dashboard, notifications] = await Promise.all([
       apiFetch(`/api/v1/workspaces/${params.workspaceId}`),
       apiFetch('/api/v1/users/me/workspaces'),
-      apiFetch(`/api/v1/workspaces/${params.workspaceId}/members`),
-      apiFetch('/api/v1/users/me'),
       apiFetch(`/api/v1/workspaces/${params.workspaceId}/dashboard`),
       // A notifications failure shows inline in its own section rather than failing the whole dashboard.
       apiFetch(`/api/v1/workspaces/${params.workspaceId}/notifications?limit=10`).catch(() => null),
@@ -218,61 +210,6 @@ export default async function WorkspacePage(props: { params: Promise<{ workspace
             )}
           </Card>
         </div>
-
-        <section className="space-y-4 border-t border-border pt-8">
-          <SectionHeader title="Workspace" description="Members and settings for this workspace." />
-          <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
-            <Card>
-              <div className="flex items-center justify-between border-b border-border px-4 py-3">
-                <h3 className="text-sm font-semibold text-foreground">Members</h3>
-                <span className="text-[13px] tabular-nums text-muted-foreground">{members.length}</span>
-              </div>
-              <ul className="divide-y divide-border">
-                {members.map((member) => (
-                  <li key={member.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
-                    <div className="flex min-w-0 items-center gap-3">
-                      <span className="truncate font-mono text-xs text-foreground/70">{member.userId}</span>
-                      {member.userId === currentUser.id && <span className="text-xs text-muted-foreground">You</span>}
-                      <RoleBadge role={member.role} />
-                    </div>
-                    {canManage && (
-                      <MemberRowActions
-                        workspaceId={workspace.id}
-                        userId={member.userId}
-                        role={member.role}
-                        isCallerOwner={role === 'owner'}
-                        isSelf={member.userId === currentUser.id}
-                      />
-                    )}
-                  </li>
-                ))}
-              </ul>
-              {canManage && (
-                <div className="border-t border-border bg-subtle/50 px-4 py-4">
-                  <AddMemberForm workspaceId={workspace.id} />
-                </div>
-              )}
-            </Card>
-
-            <Card className="divide-y divide-border">
-              {canManage && (
-                <div className="px-4 py-4">
-                  <RenameWorkspaceForm workspaceId={workspace.id} currentName={workspace.name} />
-                </div>
-              )}
-              <dl className="grid grid-cols-2 gap-4 px-4 py-4 text-[13px]">
-                <div className="min-w-0">
-                  <dt className="text-xs text-muted-foreground">Workspace ID</dt>
-                  <dd className="mt-1 truncate font-mono text-xs text-foreground/80">{workspace.id}</dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-muted-foreground">Created</dt>
-                  <dd className="mt-1 text-foreground">{formatDate(workspace.createdAt)}</dd>
-                </div>
-              </dl>
-            </Card>
-          </div>
-        </section>
       </PageBody>
     </main>
   );
