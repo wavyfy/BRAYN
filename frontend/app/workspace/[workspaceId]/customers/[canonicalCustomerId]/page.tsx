@@ -1,7 +1,7 @@
 import { apiFetch, ApiError } from '@/lib/api';
 import { ApiErrorState } from '@/components/api-error-state';
 import { StatusBadge } from '@/components/ui/status-badge';
-import { ErrorText } from '@/components/ui/alert';
+import { SectionError } from './section-error';
 import { Avatar } from '@/components/ui/avatar';
 import { Metric, MetricStrip } from '@/components/ui/metric';
 import { SectionHeader } from '@/components/ui/section';
@@ -182,12 +182,10 @@ export default async function CustomerDetailPage({
             />
             <div className="mt-3">
               {!opportunitiesResult.ok ? (
-                <ErrorText className="rounded-xl border border-danger/20 bg-danger/[0.03] px-4 py-3">
-                  Opportunities could not be loaded: {opportunitiesResult.message}
-                </ErrorText>
+                <SectionError what="Opportunities" message={opportunitiesResult.message} />
               ) : (
                 <>
-                  {!recommendationsResult.ok && <ErrorText className="mb-3">Recommendations could not be loaded: {recommendationsResult.message}</ErrorText>}
+                  {!recommendationsResult.ok && <SectionError what="Recommendations" message={recommendationsResult.message} boxed={false} />}
                   <RevenueOpportunities
                     workspaceId={workspaceId}
                     canonicalCustomerId={canonicalCustomerId}
@@ -226,7 +224,7 @@ export default async function CustomerDetailPage({
                   <CustomerSummary view={summaryResult.data} />
                 </div>
               ) : (
-                <ErrorText className="rounded-xl border border-danger/20 bg-danger/[0.03] px-4 py-3">Summary could not be loaded: {summaryResult.message}</ErrorText>
+                <SectionError what="Summary" message={summaryResult.message} />
               )}
             </div>
           </section>
@@ -244,7 +242,7 @@ export default async function CustomerDetailPage({
               {memoryResult.ok ? (
                 <CustomerMemory workspaceId={workspaceId} canonicalCustomerId={canonicalCustomerId} entries={memoryResult.data} />
               ) : (
-                <ErrorText className="rounded-xl border border-danger/20 bg-danger/[0.03] px-4 py-3">Memory could not be loaded: {memoryResult.message}</ErrorText>
+                <SectionError what="Memory" message={memoryResult.message} />
               )}
             </div>
           </section>
@@ -255,7 +253,7 @@ export default async function CustomerDetailPage({
               {preferencesResult.ok ? (
                 <CustomerPreferences workspaceId={workspaceId} canonicalCustomerId={canonicalCustomerId} preferences={preferencesResult.data} />
               ) : (
-                <ErrorText className="rounded-xl border border-danger/20 bg-danger/[0.03] px-4 py-3">Preferences could not be loaded: {preferencesResult.message}</ErrorText>
+                <SectionError what="Preferences" message={preferencesResult.message} />
               )}
             </div>
           </section>

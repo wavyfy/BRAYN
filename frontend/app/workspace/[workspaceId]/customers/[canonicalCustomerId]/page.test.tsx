@@ -391,6 +391,7 @@ describe('CustomerDetailPage — Customer memory (Slice 4.1)', () => {
     render(await page);
 
     expect(screen.getByText('Memory could not be loaded: Memory unavailable.')).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: 'Try again' }).length).toBeGreaterThan(0);
     expect(screen.getByText('Activity')).toBeTruthy();
   });
 });

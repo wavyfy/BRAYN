@@ -24,8 +24,8 @@ export default async function CustomersPage(props: {
   searchParams: Promise<{ search?: string; page?: string; erased?: string }>;
 }) {
   const [params, searchParams] = await Promise.all([props.params, props.searchParams]);
-  const search = searchParams.search ?? '';
-  const page = Number(searchParams.page ?? '1') || 1;
+  const search = (searchParams.search ?? '').trim();
+  const page = Math.max(1, Math.floor(Number(searchParams.page ?? '1')) || 1);
 
   let result: CustomerListPage;
   try {
@@ -60,22 +60,40 @@ export default async function CustomersPage(props: {
             Search
           </Button>
           {search && (
-            <Link href="?" className="text-[13px] text-muted-foreground hover:text-foreground">
-              Clear
+            <Link href="?" className="inline-flex min-h-9 items-center px-1 text-[13px] text-muted-foreground hover:text-foreground">
+              Clear search
             </Link>
           )}
         </form>
+        {/* The list API only matches the email address, so say so rather than imply name search. */}
+        <p className="mt-2 text-xs text-muted-foreground">Search matches email addresses only.</p>
+        <p className="mt-3 text-[13px] text-muted-foreground">
+          {search ? <>Results for &ldquo;{search}&rdquo;</> : 'All customers'}
+          {result.customers.length > 0 && ` · page ${page}, ${result.customers.length} shown`}
+        </p>
 
         <div className="mt-4 overflow-hidden rounded-xl border border-border bg-surface shadow-panel">
           {result.customers.length === 0 ? (
             <EmptyState
-              title={search ? 'No matches' : 'No customers yet'}
-              message={search ? 'No customers match that search.' : 'No customers yet — connect an integration and run an import to get started.'}
+              title={page > 1 ? 'No more customers' : search ? 'No matches' : 'No customers yet'}
+              message={
+                page > 1
+                  ? 'There are no customers on this page.'
+                  : search
+                    ? 'No customers match that search.'
+                    : 'No customers yet — connect an integration and run an import to get started.'
+              }
               action={
-                !search && (
-                  <LinkButton href={`/workspace/${params.workspaceId}/integrations`} variant="secondary" size="sm">
-                    Go to integrations
+                page > 1 ? (
+                  <LinkButton href={pageHref(1)} variant="secondary" size="sm">
+                    Back to first page
                   </LinkButton>
+                ) : (
+                  !search && (
+                    <LinkButton href={`/workspace/${params.workspaceId}/integrations`} variant="secondary" size="sm">
+                      Go to integrations
+                    </LinkButton>
+                  )
                 )
               }
             />
