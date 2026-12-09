@@ -6,6 +6,7 @@ import { Avatar } from '@/components/ui/avatar';
 import { Metric, MetricStrip } from '@/components/ui/metric';
 import { SectionHeader } from '@/components/ui/section';
 import { formatDateTime, formatRelative, providerLabel } from '@/lib/format';
+import { formatAmount } from '@/lib/money';
 import { RecalculateHealthButton } from './recalculate-health-button';
 import { DetectOpportunitiesButton } from './detect-opportunities-button';
 import { GenerateRecommendationsButton } from './generate-recommendations-button';
@@ -145,7 +146,7 @@ export default async function CustomerDetailPage({
         </div>
 
         <MetricStrip className="mt-5">
-          <Metric label="Total spent" value={commerceContext.totalSpent} />
+          <Metric label="Total spent" value={formatAmount(commerceContext.totalSpent)} hint="Currency not recorded" />
           <Metric label="Orders" value={commerceContext.ordersCount} hint={`${commerceContext.ordersLast90Days} in the last 90 days`} />
           <Metric label="Last order" value={<When value={commerceContext.lastOrderAt} />} />
           <Metric
