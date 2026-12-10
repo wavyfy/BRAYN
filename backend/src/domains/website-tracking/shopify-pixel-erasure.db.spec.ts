@@ -44,7 +44,11 @@ describe('Shopify pixel events under privacy erasure (real DB)', { timeout: 120_
   const present = async (ids: string[]) => (await db.client.select({ id: websiteEvents.id }).from(websiteEvents).where(inArray(websiteEvents.id, ids))).map((r) => r.id);
   const pixel = (orderId: string) => ({ source: 'shopify_pixel', stage: 'completed', orderId });
 
+  // Restored in afterAll, which vitest runs even when beforeAll or a test fails.
+  let previousPixelFlag: string | undefined;
+
   beforeAll(async () => {
+    previousPixelFlag = process.env.SHOPIFY_WEB_PIXEL_ENABLED;
     process.env.SHOPIFY_WEB_PIXEL_ENABLED = 'true';
     moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
     await moduleRef.init();
@@ -62,7 +66,8 @@ describe('Shopify pixel events under privacy erasure (real DB)', { timeout: 120_
   }, 60_000);
 
   afterAll(async () => {
-    delete process.env.SHOPIFY_WEB_PIXEL_ENABLED;
+    if (previousPixelFlag === undefined) delete process.env.SHOPIFY_WEB_PIXEL_ENABLED;
+    else process.env.SHOPIFY_WEB_PIXEL_ENABLED = previousPixelFlag;
     vi.restoreAllMocks();
     if (!db?.isConfigured()) return;
     const ids = [x, y];

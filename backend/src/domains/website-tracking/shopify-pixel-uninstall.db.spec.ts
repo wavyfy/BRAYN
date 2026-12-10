@@ -41,7 +41,11 @@ describe('Shopify uninstall × pixel revocation (real DB)', { timeout: 120_000 }
   const shopifyRow = async (ws: string) =>
     (await db.client.select().from(integrations).where(and(eq(integrations.workspaceId, ws), eq(integrations.provider, 'shopify'))))[0]!;
 
+  // Restored in afterAll, which vitest runs even when beforeAll or a test fails.
+  let previousPixelFlag: string | undefined;
+
   beforeAll(async () => {
+    previousPixelFlag = process.env.SHOPIFY_WEB_PIXEL_ENABLED;
     process.env.SHOPIFY_WEB_PIXEL_ENABLED = 'true';
     moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
     await moduleRef.init();
@@ -78,7 +82,8 @@ describe('Shopify uninstall × pixel revocation (real DB)', { timeout: 120_000 }
   }, 90_000);
 
   afterAll(async () => {
-    delete process.env.SHOPIFY_WEB_PIXEL_ENABLED;
+    if (previousPixelFlag === undefined) delete process.env.SHOPIFY_WEB_PIXEL_ENABLED;
+    else process.env.SHOPIFY_WEB_PIXEL_ENABLED = previousPixelFlag;
     vi.restoreAllMocks();
     if (!db?.isConfigured()) return;
     const ids = [current, former, other];
