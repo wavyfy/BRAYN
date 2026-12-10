@@ -60,6 +60,21 @@ describe('ShopifyAdapter', () => {
       expect(operations(fetchMock)[0]).toContain('webPixelUpdate');
     });
 
+    it('every web-pixel call carries a hard timeout (so a pixel operation cannot outlive its lease); other calls are unchanged', async () => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(reply({ webPixelCreate: { userErrors: [{ code: 'TAKEN' }], webPixel: null } }))
+        .mockResolvedValueOnce(reply({ webPixel: { id: 'gid://shopify/WebPixel/9' } }))
+        .mockResolvedValueOnce(reply({ webPixelUpdate: { userErrors: [], webPixel: { id: 'gid://shopify/WebPixel/9' } } }))
+        .mockResolvedValueOnce(reply({ webPixelDelete: { userErrors: [] } }));
+      vi.stubGlobal('fetch', fetchMock);
+      const adapter = new ShopifyAdapter(makeRegistry(), makeConfig());
+      await adapter.upsertWebPixel(creds, settings);
+      await adapter.deleteWebPixel(creds, 'gid://shopify/WebPixel/9');
+      expect(fetchMock.mock.calls).toHaveLength(4);
+      for (const call of fetchMock.mock.calls) expect((call[1] as { signal?: AbortSignal }).signal).toBeInstanceOf(AbortSignal);
+    });
+
     it('F3: a stored id Shopify reports NOT_FOUND is re-created; the new id is returned', async () => {
       const fetchMock = vi
         .fn()

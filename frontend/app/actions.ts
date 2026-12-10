@@ -160,8 +160,17 @@ export type ShopifyPixelState = {
   legacySnippet: { writeKeyConfigured: boolean; lastEventAt: string | null };
 };
 
-export async function activateShopifyPixel(workspaceId: string): Promise<ShopifyPixelState> {
-  return apiFetch(`/api/v1/workspaces/${workspaceId}/website-tracking/pixel/activate`, { method: 'POST' });
+/**
+ * A 409 "another pixel operation" means a previous turn-on/turn-off is still finishing. Server-action errors are masked
+ * before they reach the browser, so it is returned as a value the card can explain instead of thrown.
+ */
+export async function activateShopifyPixel(workspaceId: string): Promise<ShopifyPixelState | { busy: true }> {
+  try {
+    return await apiFetch(`/api/v1/workspaces/${workspaceId}/website-tracking/pixel/activate`, { method: 'POST' });
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 409 && /another pixel operation/i.test(error.message)) return { busy: true };
+    throw error;
+  }
 }
 
 export async function deactivateShopifyPixel(workspaceId: string): Promise<ShopifyPixelState> {

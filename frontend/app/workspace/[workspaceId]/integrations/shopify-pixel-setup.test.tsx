@@ -57,6 +57,15 @@ describe('ShopifyPixelSetup', () => {
     expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
   });
 
+  it('explains a 409 "operation in progress" and does not claim the pixel is on or refresh as if it succeeded', async () => {
+    activateShopifyPixel.mockResolvedValue({ busy: true });
+    render(<ShopifyPixelSetup workspaceId="ws_1" state={base} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Turn on the BRAYN pixel' }));
+    await waitFor(() => expect(screen.getByText(/still finishing\. Wait a minute, then try again/i)).toBeTruthy());
+    expect(refresh).not.toHaveBeenCalled();
+    expect(screen.queryByText('Installed on your store')).toBeNull();
+  });
+
   it('reports an activation error without claiming the pixel is on', async () => {
     activateShopifyPixel.mockRejectedValue(new Error('x'));
     render(<ShopifyPixelSetup workspaceId="ws_1" state={base} />);

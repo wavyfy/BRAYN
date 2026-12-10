@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ConfigService } from '@nestjs/config';
-import { NotFoundError, ProviderError } from '../../../../common/errors/app-error';
+import { ConflictError, NotFoundError, ProviderError } from '../../../../common/errors/app-error';
 import type { StructuredLoggerService } from '../../../../common/logging/structured-logger.service';
 import type { Env } from '../../../../config/env.schema';
 import type { IntegrationService } from '../../integration.service';
@@ -17,24 +17,29 @@ function make(opts: { enabled?: boolean; shopify?: Record<string, string> | null
   if (opts.shopify === null) store.delete(key('ws_1', 'shopify'));
   if (opts.tracking) store.set(key('ws_1', 'website_tracking'), opts.tracking);
 
+  let trackingStatus = 'connected';
   const integrationService = {
     getCredentials: vi.fn(async (workspaceId: string, provider: string) => store.get(key(workspaceId, provider)) ?? null),
     setCredentials: vi.fn(async (workspaceId: string, provider: string, credentials: Record<string, string>) => void store.set(key(workspaceId, provider), credentials)),
-    listByWorkspace: vi.fn(async () => (store.has(key('ws_1', 'website_tracking')) ? [{ provider: 'website_tracking', status: 'connected' }] : [])),
+    listByWorkspace: vi.fn(async () => (store.has(key('ws_1', 'website_tracking')) ? [{ provider: 'website_tracking', status: trackingStatus }] : [])),
     connect: vi.fn(async (workspaceId: string, provider: string) => void (store.has(key(workspaceId, provider)) || store.set(key(workspaceId, provider), {}))),
     // The row-locked atomic read-modify-write (mutate is synchronous, so it cannot interleave in-process).
-    updateWebsiteTrackingCredentials: vi.fn(async (workspaceId: string, mutate: (current: Record<string, string>, status: string) => Record<string, string> | null) => {
+    updateWebsiteTrackingCredentials: vi.fn(
+      async (workspaceId: string, mutate: (current: Record<string, string>, status: string) => Record<string, string> | null, options: { allowDisconnected?: boolean } = {}) => {
       const current = store.get(key(workspaceId, 'website_tracking'));
       if (!current) throw new NotFoundError('no connection');
-      const next = mutate({ ...current }, 'connected');
+      if (trackingStatus === 'disconnected' && !options.allowDisconnected) throw new ConflictError('disconnected');
+      const next = mutate({ ...current }, trackingStatus);
       if (next === null) return false;
       store.set(key(workspaceId, 'website_tracking'), next);
       return true;
-    }),
+      },
+    ),
   };
   const adapter = {
     upsertWebPixel: vi.fn<(...args: unknown[]) => Promise<{ id: string }>>(opts.upsert ?? (async () => ({ id: 'gid://shopify/WebPixel/1' }))),
     deleteWebPixel: vi.fn(async () => undefined),
+    fetchShopIdentity: vi.fn(async () => ({ shopId: '1', myshopifyDomain: 'acme.myshopify.com' })),
   };
   const logger = { event: vi.fn() };
   const env: Partial<Env> = { SHOPIFY_WEB_PIXEL_ENABLED: opts.enabled === false ? 'false' : 'true', BACKEND_URL: 'https://api.test' };
@@ -44,7 +49,14 @@ function make(opts: { enabled?: boolean; shopify?: Record<string, string> | null
     adapter as unknown as ShopifyAdapter,
     logger as unknown as StructuredLoggerService,
   );
-  return { service, integrationService, adapter, logger, tracking: () => store.get(key('ws_1', 'website_tracking')) };
+  return {
+    service,
+    integrationService,
+    adapter,
+    logger,
+    tracking: () => store.get(key('ws_1', 'website_tracking')),
+    setTrackingStatus: (status: string) => void (trackingStatus = status),
+  };
 }
 
 describe('ShopifyPixelService', () => {
@@ -203,12 +215,143 @@ describe('ShopifyPixelService', () => {
       expect(tracking()).toEqual({ writeKey: 'wk' });
     });
 
-    it('two simultaneous activations converge on one token', async () => {
+    it('two simultaneous activations: one runs, the other is refused while the lease is held; one token results', async () => {
       const { service, adapter, tracking } = make();
-      await Promise.all([service.activate('ws_1'), service.activate('ws_1')]);
-      const tokens = new Set(adapter.upsertWebPixel.mock.calls.map((call) => (call[1] as { pixelToken: string }).pixelToken));
-      expect(tokens.size).toBe(1);
-      expect(tracking()).toMatchObject({ trackingMode: 'pixel', pixelToken: [...tokens][0] });
+      const results = await Promise.allSettled([service.activate('ws_1'), service.activate('ws_1')]);
+      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      expect((results.find((r) => r.status === 'rejected') as PromiseRejectedResult).reason).toMatchObject({ code: 'CONFLICT' });
+      expect(adapter.upsertWebPixel).toHaveBeenCalledTimes(1);
+      expect(tracking()).toMatchObject({ trackingMode: 'pixel' });
+      expect(tracking()!.pixelOp).toBeUndefined(); // lease released
+    });
+
+    it('RACE: A(T1) in flight, revoke, B(T2) refused while A holds the lease; A cleans up only its own pixel; B then succeeds and its pixel survives', async () => {
+      const d = deferred();
+      let call = 0;
+      const { service, adapter, tracking } = make({
+        tracking: { writeKey: 'wk' },
+        upsert: async () => {
+          call++;
+          if (call === 1) {
+            await d.gate;
+            return { id: 'gid://shopify/WebPixel/A' };
+          }
+          return { id: 'gid://shopify/WebPixel/B' };
+        },
+      });
+      const a = service.activate('ws_1');
+      await vi.waitFor(() => expect(adapter.upsertWebPixel).toHaveBeenCalledTimes(1));
+      const t1 = tracking()!.pixelToken;
+
+      await service.revokeForWorkspace('ws_1');
+      await expect(service.activate('ws_1')).rejects.toMatchObject({ code: 'CONFLICT' }); // B cannot start: A's lease is live
+      expect(adapter.upsertWebPixel).toHaveBeenCalledTimes(1);
+
+      d.release();
+      await a;
+      expect(adapter.deleteWebPixel).toHaveBeenCalledTimes(1);
+      expect(adapter.deleteWebPixel).toHaveBeenCalledWith(SHOPIFY, 'gid://shopify/WebPixel/A');
+      expect(tracking()!.pixelOp).toBeUndefined();
+
+      await expect(service.activate('ws_1')).resolves.toMatchObject({ mode: 'pixel', status: 'active' });
+      expect(tracking()).toMatchObject({ pixelId: 'gid://shopify/WebPixel/B', trackingMode: 'pixel' });
+      expect(tracking()!.pixelToken).not.toBe(t1);
+      expect(adapter.deleteWebPixel).toHaveBeenCalledTimes(1); // B's pixel was never deleted
+    });
+
+    it('deactivate while an activation is in flight leaves the Shopify removal to that activation (no concurrent delete)', async () => {
+      const d = deferred();
+      const { service, adapter, tracking } = make({
+        upsert: async () => {
+          await d.gate;
+          return { id: 'gid://shopify/WebPixel/A' };
+        },
+      });
+      const a = service.activate('ws_1');
+      await vi.waitFor(() => expect(adapter.upsertWebPixel).toHaveBeenCalled());
+      await service.deactivate('ws_1');
+      expect(adapter.deleteWebPixel).not.toHaveBeenCalled();
+      expect(tracking()!.pixelToken).toBeUndefined();
+      d.release();
+      await a;
+      expect(adapter.deleteWebPixel).toHaveBeenCalledWith(SHOPIFY, 'gid://shopify/WebPixel/A');
+      expect(tracking()).toEqual({});
+    });
+
+    it('an expired lease is taken over; the stale activation that finishes later changes and deletes nothing', async () => {
+      const d = deferred();
+      let call = 0;
+      const { service, adapter, tracking } = make({
+        upsert: async () => {
+          call++;
+          if (call === 1) {
+            await d.gate;
+            return { id: 'gid://shopify/WebPixel/A' };
+          }
+          return { id: 'gid://shopify/WebPixel/B' };
+        },
+      });
+      const a = service.activate('ws_1');
+      await vi.waitFor(() => expect(adapter.upsertWebPixel).toHaveBeenCalledTimes(1));
+      tracking()!.pixelOp = `${tracking()!.pixelOp!.split('.')[0]}.${Date.now() - 1}`; // A's lease expired (e.g. A is hung)
+
+      await expect(service.activate('ws_1')).resolves.toMatchObject({ mode: 'pixel', status: 'active' }); // B takes over
+      d.release();
+      await a;
+
+      expect(adapter.deleteWebPixel).not.toHaveBeenCalled();
+      expect(tracking()).toMatchObject({ pixelId: 'gid://shopify/WebPixel/B', trackingMode: 'pixel', pixelStatus: 'active' });
+      expect(tracking()!.pixelOp).toBeUndefined();
+    });
+
+    it('a crashed operation (stale lease, staged token) is reconciled by the next activation after the lease expires', async () => {
+      const { service, adapter, tracking } = make({ tracking: { writeKey: 'wk', pixelToken: 'staged', pixelOp: `dead.${Date.now() - 5}` } });
+      await expect(service.activate('ws_1')).resolves.toMatchObject({ mode: 'pixel', status: 'active' });
+      expect(adapter.upsertWebPixel.mock.calls[0]![1]).toMatchObject({ pixelToken: 'staged' }); // re-asserts the same token
+      expect(tracking()!.pixelOp).toBeUndefined();
+    });
+
+    it('a failed Shopify removal on deactivate leaves a revoked orphan; the lease is released and the next activation adopts it', async () => {
+      const { service, adapter, tracking } = make();
+      await service.activate('ws_1');
+      adapter.deleteWebPixel.mockRejectedValueOnce(new ProviderError('boom'));
+      await service.deactivate('ws_1');
+      expect(tracking()!.pixelOp).toBeUndefined();
+      expect(tracking()!.pixelToken).toBeUndefined();
+      await expect(service.activate('ws_1')).resolves.toMatchObject({ status: 'active' });
+      expect(adapter.upsertWebPixel.mock.calls.at(-1)![2]).toBeUndefined(); // no stored id: the adapter adopts the orphan (TAKEN)
+    });
+
+    it('reconnection by activation needs Shopify to authorize first: a failed probe reconnects nothing and stages nothing', async () => {
+      const { service, adapter, integrationService, tracking, setTrackingStatus } = make({ tracking: { writeKey: 'wk' } });
+      setTrackingStatus('disconnected');
+      adapter.fetchShopIdentity.mockRejectedValueOnce(new ProviderError('Shopify GraphQL request failed with status 401.'));
+      await expect(service.activate('ws_1')).rejects.toMatchObject({ code: 'CONFLICT' });
+      expect(integrationService.connect).not.toHaveBeenCalled();
+      expect(adapter.upsertWebPixel).not.toHaveBeenCalled();
+      expect(tracking()).toEqual({ writeKey: 'wk' });
+    });
+
+    it('an already-connected integration skips the probe', async () => {
+      const { service, adapter } = make({ tracking: { writeKey: 'wk' } });
+      await service.activate('ws_1');
+      expect(adapter.fetchShopIdentity).not.toHaveBeenCalled();
+    });
+
+    it('a row disconnected while activation starts (after the probe): staging is refused, nothing is written, nothing is sent to Shopify', async () => {
+      const { service, adapter, tracking, setTrackingStatus } = make({ tracking: { writeKey: 'wk' } });
+      setTrackingStatus('disconnected');
+      await expect(service.activate('ws_1')).rejects.toMatchObject({ code: 'CONFLICT' });
+      expect(adapter.upsertWebPixel).not.toHaveBeenCalled();
+      expect(tracking()).toEqual({ writeKey: 'wk' });
+    });
+
+    it('revocation still works on a disconnected row (cleanup is always allowed)', async () => {
+      const { service, tracking, setTrackingStatus } = make();
+      await service.activate('ws_1');
+      setTrackingStatus('disconnected');
+      await service.revokeForWorkspace('ws_1');
+      expect(tracking()!.pixelToken).toBeUndefined();
     });
   });
 

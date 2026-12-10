@@ -31,7 +31,11 @@ export function ShopifyPixelSetup({ workspaceId, state }: { workspaceId: string;
     setPending(kind);
     setError(null);
     try {
-      await (kind === 'activate' ? activateShopifyPixel : deactivateShopifyPixel)(workspaceId);
+      const result = await (kind === 'activate' ? activateShopifyPixel : deactivateShopifyPixel)(workspaceId);
+      if (result && 'busy' in result) {
+        setError('A previous change to the pixel is still finishing. Wait a minute, then try again.');
+        return;
+      }
       router.refresh();
     } catch {
       setError(kind === 'activate' ? 'Could not turn on the BRAYN pixel.' : 'Could not turn off the BRAYN pixel.');

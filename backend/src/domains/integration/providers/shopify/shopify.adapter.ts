@@ -659,6 +659,12 @@ export async function requestShopifyClientCredentialsToken(
 }
 
 const SHOPIFY_REFRESH_TIMEOUT_MS = 15_000;
+/**
+ * Per web-pixel call. An upsert makes at most three calls (create, lookup, update), so one pixel operation is bounded by
+ * 3 x this value, which stays well inside the pixel lease (PIXEL_OP_LEASE_MS in shopify-pixel.service.ts, 60 s): an
+ * activation cannot still be inside a Shopify call after its lease expired and another operation took over.
+ */
+const WEB_PIXEL_CALL_TIMEOUT_MS = 10_000;
 
 /** Shopify's OAuth `error` code from a token-endpoint response body, or null when the body isn't that JSON shape. */
 async function shopifyOAuthErrorCode(response: Response): Promise<string | null> {
@@ -1121,6 +1127,8 @@ export class ShopifyAdapter implements ProviderAdapter, OnModuleInit {
     credentials: Record<string, string>,
     query: string,
     variables: Record<string, unknown>,
+    /** Hard cap for this call. Unset = no cap (existing callers). Web-pixel calls set one so a lease can outlast them. */
+    timeoutMs?: number,
   ): Promise<Record<string, unknown>> {
     const { shopDomain, accessToken } = credentials;
     if (!SHOPIFY_DOMAIN_PATTERN.test(shopDomain)) {
@@ -1137,6 +1145,7 @@ export class ShopifyAdapter implements ProviderAdapter, OnModuleInit {
           Accept: 'application/json',
         },
         body: JSON.stringify({ query, variables }),
+        ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
       });
     } catch (error) {
       throw new ProviderError(
@@ -1306,7 +1315,7 @@ export class ShopifyAdapter implements ProviderAdapter, OnModuleInit {
    */
   async upsertWebPixel(credentials: Record<string, string>, settings: Record<string, string>, existingId?: string): Promise<{ id: string }> {
     const update = async (id: string) => {
-      const data = await this.graphqlRequest(credentials, SHOPIFY_WEB_PIXEL_UPDATE, { id, webPixel: { settings } });
+      const data = await this.graphqlRequest(credentials, SHOPIFY_WEB_PIXEL_UPDATE, { id, webPixel: { settings } }, WEB_PIXEL_CALL_TIMEOUT_MS);
       return this.webPixelResult(data, 'webPixelUpdate');
     };
     if (existingId) {
@@ -1319,11 +1328,11 @@ export class ShopifyAdapter implements ProviderAdapter, OnModuleInit {
       }
     }
 
-    const created = await this.graphqlRequest(credentials, SHOPIFY_WEB_PIXEL_CREATE, { webPixel: { settings } });
+    const created = await this.graphqlRequest(credentials, SHOPIFY_WEB_PIXEL_CREATE, { webPixel: { settings } }, WEB_PIXEL_CALL_TIMEOUT_MS);
     const payload = created.webPixelCreate as { userErrors?: Array<{ code?: string }>; webPixel?: { id?: string } } | undefined;
     if (payload?.webPixel?.id) return { id: payload.webPixel.id };
     if (payload?.userErrors?.some((error) => error.code === 'TAKEN')) {
-      const current = await this.graphqlRequest(credentials, SHOPIFY_WEB_PIXEL_CURRENT, {});
+      const current = await this.graphqlRequest(credentials, SHOPIFY_WEB_PIXEL_CURRENT, {}, WEB_PIXEL_CALL_TIMEOUT_MS);
       const id = (current.webPixel as { id?: string } | null)?.id;
       if (id) return update(id);
     }
@@ -1332,7 +1341,7 @@ export class ShopifyAdapter implements ProviderAdapter, OnModuleInit {
 
   /** Removes this app's web pixel. A pixel that is already gone is success. */
   async deleteWebPixel(credentials: Record<string, string>, id: string): Promise<void> {
-    const data = await this.graphqlRequest(credentials, SHOPIFY_WEB_PIXEL_DELETE, { id });
+    const data = await this.graphqlRequest(credentials, SHOPIFY_WEB_PIXEL_DELETE, { id }, WEB_PIXEL_CALL_TIMEOUT_MS);
     const payload = data.webPixelDelete as { userErrors?: Array<{ code?: string }> } | undefined;
     const error = payload?.userErrors?.[0];
     if (error && error.code !== 'NOT_FOUND') throw new ProviderError(`web_pixel:${error.code ?? 'unknown'}`);

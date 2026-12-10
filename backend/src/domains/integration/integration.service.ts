@@ -372,7 +372,8 @@ export class IntegrationService {
       try {
         const [reconnected] = await this.database.client
           .update(integrations)
-          .set({ status: 'connected', lastSyncError: null })
+          // website_tracking: a reconnect always starts from empty credentials, whatever a stale write left behind.
+          .set({ status: 'connected', lastSyncError: null, ...(provider === 'website_tracking' ? { credentials: null } : {}) })
           .where(eq(integrations.id, existing.id))
           .returning(integrationPublicColumns);
 
@@ -1201,11 +1202,12 @@ export class IntegrationService {
    * revocation — could be silently undone. The integration row is locked (`FOR UPDATE`) for the read, `mutate` and the
    * write, so writers are serialized and every one starts from the current state. `mutate` returns the next credentials,
    * or null to leave them as they are. Never hold the lock across a provider call: do that first, then mutate.
-   * Returns whether anything was written.
+   * Refuses a disconnected integration unless `allowDisconnected` (cleanup only). Returns whether anything was written.
    */
   async updateWebsiteTrackingCredentials(
     workspaceId: string,
     mutate: (current: Record<string, string>, status: string) => Record<string, string> | null,
+    options: { allowDisconnected?: boolean } = {},
   ): Promise<boolean> {
     return this.database.transaction(async (tx) => {
       const [row] = await tx
@@ -1216,6 +1218,11 @@ export class IntegrationService {
         .for('update');
       if (!row) {
         throw new NotFoundError('This workspace has no connection for that provider.');
+      }
+      // A disconnected integration holds no credentials; writing any would let stale tokens come back on reconnection.
+      // Only cleanup (revocation, releasing a lease) is allowed on it.
+      if (row.status === 'disconnected' && !options.allowDisconnected) {
+        throw new ConflictError('Website tracking is disconnected. Reconnect it first.');
       }
       const current = row.credentials ? (JSON.parse(decryptCredential(row.credentials, this.resolveEncryptionKey())) as Record<string, string>) : {};
       const next = mutate(current, row.status);
