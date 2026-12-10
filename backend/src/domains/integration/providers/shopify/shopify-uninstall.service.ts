@@ -4,6 +4,7 @@ import { DatabaseService } from '../../../../database/database.service';
 import { ProviderError, UnauthenticatedError, ValidationError } from '../../../../common/errors/app-error';
 import { StructuredLoggerService } from '../../../../common/logging/structured-logger.service';
 import { IntegrationService } from '../../integration.service';
+import { ShopifyPixelService } from './shopify-pixel.service';
 import {
   isJsonObject,
   SHOPIFY_APP_UNINSTALLED_TOPIC,
@@ -41,6 +42,7 @@ export class ShopifyUninstallService {
     private readonly database: DatabaseService,
     private readonly integrationService: IntegrationService,
     private readonly logger: StructuredLoggerService,
+    private readonly shopifyPixel: ShopifyPixelService,
   ) {}
 
   async handle(rawBody: string, headers: Record<string, string>): Promise<ShopifyUninstallResult> {
@@ -91,6 +93,13 @@ export class ShopifyUninstallService {
         unmatched: unmatched.length,
         connectionIds: [...matching, ...unmatched].map((row) => row.id),
       });
+    }
+
+    // The app's pixel token dies with the installation (also on a redelivery). Nothing else in website tracking is
+    // touched here: imported events and the merchant's own snippet settings stay. Kept after the logging block, away
+    // from the disconnect loop, so it composes with C2's `disconnectWebsiteTracking` change without a textual conflict.
+    for (const integration of matching) {
+      await this.shopifyPixel.revokeForWorkspace(integration.workspaceId);
     }
     return { disconnected };
   }

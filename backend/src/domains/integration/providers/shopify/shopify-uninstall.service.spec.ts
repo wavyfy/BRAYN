@@ -4,6 +4,7 @@ import type { ConfigService } from '@nestjs/config';
 import { ShopifyUninstallService } from './shopify-uninstall.service';
 import type { DatabaseService } from '../../../../database/database.service';
 import type { IntegrationService } from '../../integration.service';
+import type { ShopifyPixelService } from './shopify-pixel.service';
 import type { StructuredLoggerService } from '../../../../common/logging/structured-logger.service';
 import type { Env } from '../../../../config/env.schema';
 
@@ -39,11 +40,13 @@ function makeService(
     resolveShopHolders: vi.fn(async () => ({ holders: rows, conflicts: options.conflicts ?? [] })),
   } as unknown as IntegrationService;
   const logger = { event: vi.fn() } as unknown as StructuredLoggerService;
+  const pixel = { revokeForWorkspace: vi.fn(async () => undefined) };
 
   return {
-    service: new ShopifyUninstallService(config, { client } as unknown as DatabaseService, integrationService, logger),
+    service: new ShopifyUninstallService(config, { client } as unknown as DatabaseService, integrationService, logger, pixel as unknown as ShopifyPixelService),
     client,
     integrationService,
+    pixel,
   };
 }
 
@@ -53,6 +56,22 @@ describe('ShopifyUninstallService', () => {
 
     await expect(service.handle(BODY, signedHeaders())).resolves.toEqual({ disconnected: 1 });
     expect(integrationService.disconnect).toHaveBeenCalledWith('ws_1', 'shopify', '1');
+  });
+
+  it('revokes the app pixel of every matching workspace — also on a redelivery — and never another store’s', async () => {
+    const { service, pixel } = makeService({
+      rows: [
+        { workspaceId: 'ws_1', status: 'connected', shopifyShopId: '1' },
+        { workspaceId: 'ws_2', status: 'disconnected', shopifyShopId: '1' },
+      ],
+      conflicts: [{ workspaceId: 'ws_other', status: 'connected', shopifyShopId: '2' }],
+    });
+
+    await service.handle(BODY, signedHeaders());
+
+    expect(pixel.revokeForWorkspace).toHaveBeenCalledWith('ws_1');
+    expect(pixel.revokeForWorkspace).toHaveBeenCalledWith('ws_2');
+    expect(pixel.revokeForWorkspace).not.toHaveBeenCalledWith('ws_other');
   });
 
   it('disconnects every workspace connected to that shop (one app token per shop, now revoked for all)', async () => {

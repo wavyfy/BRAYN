@@ -37,6 +37,55 @@ describe('ShopifyAdapter', () => {
     expect(registry.register).toHaveBeenCalledWith(adapter);
   });
 
+  describe('web pixel provisioning', () => {
+    const creds = { shopDomain: 'acme.myshopify.com', accessToken: 'tok' };
+    const settings = { apiBase: 'https://api.test', workspaceId: 'ws_1', pixelToken: 'pt' };
+    const reply = (data: unknown) => jsonResponse(200, { data });
+    const operations = (fetchMock: ReturnType<typeof vi.fn>) =>
+      fetchMock.mock.calls.map((call) => (JSON.parse((call[1] as { body: string }).body) as { query: string }).query);
+
+    it('creates the pixel with the settings and returns its id', async () => {
+      const fetchMock = vi.fn<typeof fetch>(async () => reply({ webPixelCreate: { userErrors: [], webPixel: { id: 'gid://shopify/WebPixel/1' } } }));
+      vi.stubGlobal('fetch', fetchMock);
+      await expect(new ShopifyAdapter(makeRegistry(), makeConfig()).upsertWebPixel(creds, settings)).resolves.toEqual({ id: 'gid://shopify/WebPixel/1' });
+      expect(operations(fetchMock)[0]).toContain('webPixelCreate');
+      expect(JSON.parse((fetchMock.mock.calls[0]![1] as { body: string }).body).variables).toEqual({ webPixel: { settings } });
+    });
+
+    it('updates (never creates) when it already knows the pixel id — repeat activation is idempotent', async () => {
+      const fetchMock = vi.fn<typeof fetch>(async () => reply({ webPixelUpdate: { userErrors: [], webPixel: { id: 'gid://shopify/WebPixel/1' } } }));
+      vi.stubGlobal('fetch', fetchMock);
+      await new ShopifyAdapter(makeRegistry(), makeConfig()).upsertWebPixel(creds, settings, 'gid://shopify/WebPixel/1');
+      expect(operations(fetchMock)).toHaveLength(1);
+      expect(operations(fetchMock)[0]).toContain('webPixelUpdate');
+    });
+
+    it('a TAKEN create (pixel exists, id unknown) looks the pixel up and updates it', async () => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(reply({ webPixelCreate: { userErrors: [{ code: 'TAKEN' }], webPixel: null } }))
+        .mockResolvedValueOnce(reply({ webPixel: { id: 'gid://shopify/WebPixel/9' } }))
+        .mockResolvedValueOnce(reply({ webPixelUpdate: { userErrors: [], webPixel: { id: 'gid://shopify/WebPixel/9' } } }));
+      vi.stubGlobal('fetch', fetchMock);
+      await expect(new ShopifyAdapter(makeRegistry(), makeConfig()).upsertWebPixel(creds, settings)).resolves.toEqual({ id: 'gid://shopify/WebPixel/9' });
+      expect(operations(fetchMock).map((query) => /webPixel(Create|Update)|webPixel \{/.exec(query)![0])).toEqual(['webPixelCreate', 'webPixel {', 'webPixelUpdate']);
+    });
+
+    it('surfaces a Shopify user error code, and an access-denied GraphQL error (missing scope), instead of pretending success', async () => {
+      vi.stubGlobal('fetch', vi.fn(async () => reply({ webPixelCreate: { userErrors: [{ code: 'INVALID_SETTINGS' }], webPixel: null } })));
+      await expect(new ShopifyAdapter(makeRegistry(), makeConfig()).upsertWebPixel(creds, settings)).rejects.toThrow('web_pixel:INVALID_SETTINGS');
+      vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, { errors: [{ message: 'Access denied for webPixelCreate field.' }] })));
+      await expect(new ShopifyAdapter(makeRegistry(), makeConfig()).upsertWebPixel(creds, settings)).rejects.toThrow(/Access denied/);
+    });
+
+    it('delete treats an already-missing pixel as success but reports other errors', async () => {
+      vi.stubGlobal('fetch', vi.fn(async () => reply({ webPixelDelete: { userErrors: [{ code: 'NOT_FOUND' }] } })));
+      await expect(new ShopifyAdapter(makeRegistry(), makeConfig()).deleteWebPixel(creds, 'gid')).resolves.toBeUndefined();
+      vi.stubGlobal('fetch', vi.fn(async () => reply({ webPixelDelete: { userErrors: [{ code: 'FORBIDDEN' }] } })));
+      await expect(new ShopifyAdapter(makeRegistry(), makeConfig()).deleteWebPixel(creds, 'gid')).rejects.toThrow('web_pixel:FORBIDDEN');
+    });
+  });
+
   describe('verifyConnection()', () => {
     it('returns false when shopDomain or accessToken is missing', async () => {
       const adapter = new ShopifyAdapter(makeRegistry(), makeConfig());
