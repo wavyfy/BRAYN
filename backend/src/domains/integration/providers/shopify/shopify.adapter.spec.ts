@@ -60,6 +60,31 @@ describe('ShopifyAdapter', () => {
       expect(operations(fetchMock)[0]).toContain('webPixelUpdate');
     });
 
+    it('F3: a stored id Shopify reports NOT_FOUND is re-created; the new id is returned', async () => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(reply({ webPixelUpdate: { userErrors: [{ code: 'NOT_FOUND' }], webPixel: null } }))
+        .mockResolvedValueOnce(reply({ webPixelCreate: { userErrors: [], webPixel: { id: 'gid://shopify/WebPixel/2' } } }));
+      vi.stubGlobal('fetch', fetchMock);
+      await expect(new ShopifyAdapter(makeRegistry(), makeConfig()).upsertWebPixel(creds, settings, 'gid://shopify/WebPixel/1')).resolves.toEqual({ id: 'gid://shopify/WebPixel/2' });
+      expect(operations(fetchMock).map((query) => /webPixel(Create|Update)/.exec(query)![0])).toEqual(['webPixelUpdate', 'webPixelCreate']);
+    });
+
+    it('F3: any other update failure (invalid settings, access denied, transport) is surfaced and never triggers a create', async () => {
+      for (const failing of [
+        async () => reply({ webPixelUpdate: { userErrors: [{ code: 'INVALID_SETTINGS' }], webPixel: null } }),
+        async () => jsonResponse(200, { errors: [{ message: 'Access denied for webPixelUpdate field.' }] }),
+        async () => {
+          throw new Error('socket hang up');
+        },
+      ]) {
+        const fetchMock = vi.fn<typeof fetch>(failing);
+        vi.stubGlobal('fetch', fetchMock);
+        await expect(new ShopifyAdapter(makeRegistry(), makeConfig()).upsertWebPixel(creds, settings, 'gid://shopify/WebPixel/1')).rejects.toThrow();
+        expect(operations(fetchMock).every((query) => !query.includes('webPixelCreate'))).toBe(true);
+      }
+    });
+
     it('a TAKEN create (pixel exists, id unknown) looks the pixel up and updates it', async () => {
       const fetchMock = vi
         .fn()

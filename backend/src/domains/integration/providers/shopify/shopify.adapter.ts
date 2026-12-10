@@ -1301,7 +1301,7 @@ export class ShopifyAdapter implements ProviderAdapter, OnModuleInit {
    */
   /**
    * Creates (or, with `existingId`, updates) this app's web pixel on the shop. Settings must match the extension's
-   * settings schema. A pixel the app already has but BRAYN has no id for (`TAKEN`) is looked up and updated, so
+   * settings schema. A stored id that Shopify reports NOT_FOUND is re-created. A pixel the app already has but BRAYN has no id for (`TAKEN`) is looked up and updated, so
    * provisioning is idempotent. Throws ProviderError('web_pixel:<code>') for Shopify-reported user errors.
    */
   async upsertWebPixel(credentials: Record<string, string>, settings: Record<string, string>, existingId?: string): Promise<{ id: string }> {
@@ -1309,7 +1309,15 @@ export class ShopifyAdapter implements ProviderAdapter, OnModuleInit {
       const data = await this.graphqlRequest(credentials, SHOPIFY_WEB_PIXEL_UPDATE, { id, webPixel: { settings } });
       return this.webPixelResult(data, 'webPixelUpdate');
     };
-    if (existingId) return update(existingId);
+    if (existingId) {
+      try {
+        return await update(existingId);
+      } catch (error) {
+        // Only a confirmed NOT_FOUND (the merchant or Shopify deleted the pixel) falls through to re-create it.
+        // Any other failure (transport, scope, throttling, invalid settings) is surfaced, never answered by creating.
+        if (!(error instanceof ProviderError) || error.message !== 'web_pixel:NOT_FOUND') throw error;
+      }
+    }
 
     const created = await this.graphqlRequest(credentials, SHOPIFY_WEB_PIXEL_CREATE, { webPixel: { settings } });
     const payload = created.webPixelCreate as { userErrors?: Array<{ code?: string }>; webPixel?: { id?: string } } | undefined;
