@@ -22,6 +22,12 @@
  *
  * `page_view` is captured automatically on script load — no call needed.
  *
+ * Consent (opt-in, off by default so existing installs behave as before): add `data-consent="required"` to the tag and
+ * the SDK does nothing until the page calls `window.brayn.consent(true)` — no visitor/session id is created or stored,
+ * nothing is sent, and `track()` calls before consent are dropped (not queued). `consent(true)` creates the ids and
+ * sends the page_view; `consent(false)` stops sending and erases the stored ids. Wire it to the storefront's consent
+ * banner or, on Shopify, to the Customer Privacy API (`analyticsProcessingAllowed()`).
+ *
  * The storefront's origin (e.g. `https://shop.example.com`) must be listed
  * via PUT /workspaces/:id/website-tracking/allowed-origins, or every event
  * is rejected.
@@ -92,12 +98,42 @@
     }
   }
 
-  var visitorId = getOrCreate(window.localStorage, VISITOR_KEY);
-  // sessionStorage resets per browser tab/session on its own — no manual
-  // expiry logic needed to approximate doc20's "Session" concept.
-  var sessionId = getOrCreate(window.sessionStorage, SESSION_KEY);
+  var consentRequired = script.getAttribute('data-consent') === 'required';
+  var allowed = !consentRequired;
+  var visitorId = null;
+  var sessionId = null;
+
+  function ensureIds() {
+    if (visitorId) return;
+    visitorId = getOrCreate(window.localStorage, VISITOR_KEY);
+    // sessionStorage resets per browser tab/session on its own — no manual
+    // expiry logic needed to approximate doc20's "Session" concept.
+    sessionId = getOrCreate(window.sessionStorage, SESSION_KEY);
+  }
+
+  function pageView() {
+    send('page_view', { url: location.href, referrer: document.referrer, title: document.title });
+  }
+
+  function consent(granted) {
+    if (granted) {
+      var wasAllowed = allowed;
+      allowed = true;
+      if (!wasAllowed) pageView();
+      return;
+    }
+    allowed = false;
+    visitorId = null;
+    sessionId = null;
+    try {
+      window.localStorage.removeItem(VISITOR_KEY);
+      window.sessionStorage.removeItem(SESSION_KEY);
+    } catch (e) {}
+  }
 
   function send(eventType, payload) {
+    if (!allowed) return;
+    ensureIds();
     var body = JSON.stringify({
       visitorId: visitorId,
       sessionId: sessionId,
@@ -123,7 +159,8 @@
     fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: body, keepalive: true }).catch(function () {});
   }
 
-  send('page_view', { url: location.href, referrer: document.referrer, title: document.title });
+  if (allowed) pageView();
 
   window.brayn.track = send;
+  window.brayn.consent = consent;
 })();
