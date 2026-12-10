@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { and, count, eq } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { DatabaseService } from '../../database/database.service';
@@ -10,6 +10,7 @@ import { ConflictError, NotFoundError, UnauthorizedError, ValidationError } from
 import { RequestContext } from '../../common/logging/request-context';
 import { StructuredLoggerService } from '../../common/logging/structured-logger.service';
 import type { WorkspaceRole } from './dto/add-member.schema';
+import { ErasureLedgerService } from '../erasure-ledger/erasure-ledger.service';
 
 type WorkspaceAdminAuditAction = 'member_added' | 'member_removed' | 'role_changed' | 'ownership_transferred';
 
@@ -21,7 +22,35 @@ export class WorkspaceMembershipService {
   constructor(
     private readonly database: DatabaseService,
     private readonly logger: StructuredLoggerService,
+    // Optional only so unit tests can build the service by hand; the app always provides it (ErasureLedgerCoreModule).
+    @Optional() private readonly ledger?: ErasureLedgerService,
   ) {}
+
+  /**
+   * Runs a membership revocation through the erasure ledger (doc 33) so a database restore cannot bring the access back.
+   * `change` gets `mark(tx)` to call inside its transaction once the change really happened. Without the ledger, the
+   * erasure secret, or a current membership to revoke, the change runs unrecorded; the ledger never blocks it.
+   */
+  private async revoking<T>(
+    workspaceId: string,
+    userId: string,
+    action: 'removed' | 'role_changed',
+    toRole: WorkspaceRole | null,
+    /** `previous`: the role found under the lock (role changes). */
+    change: (mark: (tx: NodePgDatabase, previous?: WorkspaceRole) => Promise<void>) => Promise<T>,
+  ): Promise<T> {
+    const subjectHmac = this.ledger?.subjectHmac(workspaceId, userId);
+    const current = this.ledger && subjectHmac ? await this.findMembership(workspaceId, userId) : null;
+    if (!this.ledger || !subjectHmac || !current || (action === 'role_changed' && current.role === toRole)) {
+      return change(async () => undefined);
+    }
+    const fromRole = action === 'removed' ? null : current.role;
+    return this.ledger.runRevocation(
+      { kind: 'membership_revocation', workspaceId, subjectHmac, action, fromRole, toRole },
+      // `fromRole` was read outside the lock: if the role changed meanwhile, the entry stays unmarked and is never replayed.
+      (mark) => change(async (tx, previous) => (action === 'removed' || previous === fromRole ? mark(tx) : undefined)),
+    );
+  }
 
   /**
    * The first owner of a workspace that has no members yet (workspace creation and the demo seed) — the only way a
@@ -91,21 +120,24 @@ export class WorkspaceMembershipService {
 
   /** Doc 28 "User/role management": owner Full, admin Manage — but only an owner may remove an owner. */
   async removeMember(workspaceId: string, actorUserId: string, userId: string) {
-    const { result: removedRole, actorRole } = await this.withMemberLock(workspaceId, actorUserId, async (tx, actorRole) => {
-      const membership = await this.findMembership(workspaceId, userId, tx);
-      if (!membership) {
-        throw new NotFoundError('This user is not a member of the workspace.');
-      }
-      this.assertMayChangeOwnership(actorRole, membership.role);
-      if (membership.role === 'owner') {
-        await this.assertNotLastOwner(tx, workspaceId);
-      }
+    const { result: removedRole, actorRole } = await this.revoking(workspaceId, userId, 'removed', null, (mark) =>
+      this.withMemberLock(workspaceId, actorUserId, async (tx, actorRole) => {
+        const membership = await this.findMembership(workspaceId, userId, tx);
+        if (!membership) {
+          throw new NotFoundError('This user is not a member of the workspace.');
+        }
+        this.assertMayChangeOwnership(actorRole, membership.role);
+        if (membership.role === 'owner') {
+          await this.assertNotLastOwner(tx, workspaceId);
+        }
 
-      await tx
-        .delete(workspaceMemberships)
-        .where(and(eq(workspaceMemberships.workspaceId, workspaceId), eq(workspaceMemberships.userId, userId)));
-      return membership.role;
-    });
+        await tx
+          .delete(workspaceMemberships)
+          .where(and(eq(workspaceMemberships.workspaceId, workspaceId), eq(workspaceMemberships.userId, userId)));
+        await mark(tx);
+        return membership.role;
+      }),
+    );
 
     await this.recordAudit(workspaceId, actorRole, 'member_removed', userId, { role: removedRole });
   }
@@ -115,23 +147,26 @@ export class WorkspaceMembershipService {
     const {
       result: { previousRole, updated },
       actorRole,
-    } = await this.withMemberLock(workspaceId, actorUserId, async (tx, actorRole) => {
-      const membership = await this.findMembership(workspaceId, userId, tx);
-      if (!membership) {
-        throw new NotFoundError('This user is not a member of the workspace.');
-      }
-      this.assertMayChangeOwnership(actorRole, membership.role, role);
-      if (membership.role === 'owner' && role !== 'owner') {
-        await this.assertNotLastOwner(tx, workspaceId);
-      }
+    } = await this.revoking(workspaceId, userId, 'role_changed', role, (mark) =>
+      this.withMemberLock(workspaceId, actorUserId, async (tx, actorRole) => {
+        const membership = await this.findMembership(workspaceId, userId, tx);
+        if (!membership) {
+          throw new NotFoundError('This user is not a member of the workspace.');
+        }
+        this.assertMayChangeOwnership(actorRole, membership.role, role);
+        if (membership.role === 'owner' && role !== 'owner') {
+          await this.assertNotLastOwner(tx, workspaceId);
+        }
 
-      const [row] = await tx
-        .update(workspaceMemberships)
-        .set({ role })
-        .where(and(eq(workspaceMemberships.workspaceId, workspaceId), eq(workspaceMemberships.userId, userId)))
-        .returning();
-      return { previousRole: membership.role, updated: row };
-    });
+        const [row] = await tx
+          .update(workspaceMemberships)
+          .set({ role })
+          .where(and(eq(workspaceMemberships.workspaceId, workspaceId), eq(workspaceMemberships.userId, userId)))
+          .returning();
+        if (membership.role !== role) await mark(tx, membership.role);
+        return { previousRole: membership.role, updated: row };
+      }),
+    );
 
     // Only an actual change is an auditable "role changed" event — a caller re-submitting the
     // same role (e.g. an owner keeping owner) didn't change anything to record.

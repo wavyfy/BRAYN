@@ -13,6 +13,7 @@ import type { IdentityResolutionService } from '../identity-resolution/identity-
 import type { EventBus } from '../../common/events/event-bus.service';
 import type { CheckoutSessionService } from './checkout-session.service';
 import type { StructuredLoggerService } from '../../common/logging/structured-logger.service';
+import { ErasureLedgerGateState } from '../erasure-ledger/erasure-ledger-gate.state';
 
 /**
  * Routing and outcome logic with `claim()` stubbed. Real claiming,
@@ -277,6 +278,31 @@ describe('WebhookEventProcessorService', () => {
         processor.handleWebhookReceived(createEvent({ type: 'integration.webhook.received', workspaceId: 'ws_1', entityId: 'int_1', payload: { webhookEventId: 'wh_1' } })),
       ).resolves.toBeUndefined();
       expect(logger.event).toHaveBeenCalledWith('error', expect.any(String), 'WebhookEventProcessorService', expect.objectContaining({ webhookEventId: 'wh_1' }));
+    });
+  });
+
+  describe('restore gate (doc 33)', () => {
+    it('neither the wake-up handler nor the poller writes while the gate is closed; both resume once it opens', async () => {
+      const gate = new ErasureLedgerGateState();
+      gate.set('closed', 'restore detected');
+      const { processor } = makeProcessor();
+      // The app injects the gate (optional parameter); set it the same way the constructor would.
+      Object.assign(processor, { restoreGate: gate });
+      const withGate = processor;
+      const processEvent = vi.spyOn(withGate, 'processEvent').mockResolvedValue(true);
+      const processDue = vi.spyOn(withGate as unknown as { processDue: () => Promise<void> }, 'processDue').mockResolvedValue();
+      const event = createEvent({ type: 'integration.webhook.received', workspaceId: 'ws_1', entityId: 'int_1', payload: { webhookEventId: 'wh_1' } });
+
+      await withGate.handleWebhookReceived(event);
+      await (withGate as unknown as { tick: () => Promise<void> }).tick();
+      expect(processEvent).not.toHaveBeenCalled();
+      expect(processDue).not.toHaveBeenCalled();
+
+      gate.set('open');
+      await withGate.handleWebhookReceived(event);
+      await (withGate as unknown as { tick: () => Promise<void> }).tick();
+      expect(processEvent).toHaveBeenCalledWith('wh_1');
+      expect(processDue).toHaveBeenCalledOnce();
     });
   });
 });

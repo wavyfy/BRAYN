@@ -10,6 +10,7 @@ import { StructuredLoggerService } from './common/logging/structured-logger.serv
 import { initSentry } from './common/observability/sentry';
 import { loadConfiguration } from './config/configuration';
 import { WebhookEventProcessorService } from './domains/integration/webhook-event-processor.service';
+import { ErasureLedgerGateService } from './domains/erasure-ledger/erasure-ledger-gate.service';
 import type { Env } from './config/env.schema';
 
 async function bootstrap() {
@@ -36,6 +37,10 @@ async function bootstrap() {
 
   initSentry(configService.get('SENTRY_DSN', { infer: true }));
   warnOnMissingProductionSecrets(env, logger);
+
+  // Restore gate (doc 33): with an erasure ledger configured, requests get 503 until this database is reconciled
+  // with the ledger. Started before listening, so no request is served before the first check closes or opens it.
+  app.get(ErasureLedgerGateService).start();
 
   const port = configService.get('PORT', { infer: true });
   await app.listen(port, '0.0.0.0');

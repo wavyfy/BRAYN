@@ -1,4 +1,5 @@
 import { Controller, HttpCode, HttpStatus, Headers, Post, Req } from '@nestjs/common';
+import { AvailableDuringRestore } from '../../../erasure-ledger/erasure-ledger-gate.state';
 import type { FastifyRequest } from 'fastify';
 import { Public } from '../../../../common/auth/public.decorator';
 import { SkipRateLimit } from '../../../../common/rate-limit/rate-limit.decorator';
@@ -18,6 +19,8 @@ import { ShopifyComplianceService } from './shopify-compliance.service';
  * `WebhookController`: a mandatory compliance delivery must never be
  * dropped by a false-positive 429.
  */
+// Reachable while the restore gate is closed: erasure and revocation intake must never wait (doc 33).
+@AvailableDuringRestore()
 @Controller('integrations/shopify/compliance')
 export class ShopifyComplianceController {
   constructor(private readonly complianceService: ShopifyComplianceService) {}

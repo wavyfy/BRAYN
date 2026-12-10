@@ -1,4 +1,5 @@
 import { Controller, Get } from '@nestjs/common';
+import { AvailableDuringRestore } from './domains/erasure-ledger/erasure-ledger-gate.state';
 import { Public } from './common/auth/public.decorator';
 import { DatabaseService } from './database/database.service';
 
@@ -12,6 +13,8 @@ type DependencyStatus = 'ok' | 'error' | 'not_configured';
  * the status actionable — see "26. BRAYN Deployment & Operations"
  * (Health Checks).
  */
+// Liveness stays reachable while the restore gate is closed (doc 33).
+@AvailableDuringRestore()
 @Controller()
 export class AppController {
   constructor(private readonly database: DatabaseService) {}

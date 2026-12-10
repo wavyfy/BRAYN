@@ -31,7 +31,7 @@ describe('Customer erasure endpoint — role enforcement and confirmation', () =
   const URL = `/workspaces/ws_1/customers/${CUSTOMER}/erasure`;
 
   const erasureService = {
-    eraseCanonicalCustomer: vi.fn(async (_ws: string, canonicalCustomerId: string) => ({
+    eraseCanonicalCustomerLedgered: vi.fn(async (_ws: string, canonicalCustomerId: string) => ({
       canonicalCustomerId,
       sourceCustomersErased: 2,
       ordersErased: 3,
@@ -97,7 +97,7 @@ describe('Customer erasure endpoint — role enforcement and confirmation', () =
     const response = await erase();
 
     expect(response.statusCode).toBe(200);
-    expect(erasureService.eraseCanonicalCustomer).toHaveBeenCalledWith('ws_1', CUSTOMER, 'clerk_1');
+    expect(erasureService.eraseCanonicalCustomerLedgered).toHaveBeenCalledWith('ws_1', CUSTOMER, 'clerk_1');
     expect(response.json()).toEqual({
       canonicalCustomerId: CUSTOMER,
       sourceCustomersErased: 2,
@@ -111,14 +111,14 @@ describe('Customer erasure endpoint — role enforcement and confirmation', () =
     it(`${r} is refused without reaching the service`, async () => {
       role = r;
       expect((await erase()).statusCode).toBe(403);
-      expect(erasureService.eraseCanonicalCustomer).not.toHaveBeenCalled();
+      expect(erasureService.eraseCanonicalCustomerLedgered).not.toHaveBeenCalled();
     });
   }
 
   it('refuses a non-member workspace and an unauthenticated request', async () => {
     expect((await erase(undefined, URL.replace('ws_1', 'ws_other'))).statusCode).toBe(403);
     expect((await erase(undefined, URL, 'Bearer bad')).statusCode).toBe(401);
-    expect(erasureService.eraseCanonicalCustomer).not.toHaveBeenCalled();
+    expect(erasureService.eraseCanonicalCustomerLedgered).not.toHaveBeenCalled();
   });
 
   it('refuses a missing, wrong-case or partial confirmation, and extra fields', async () => {
@@ -130,11 +130,11 @@ describe('Customer erasure endpoint — role enforcement and confirmation', () =
     ]) {
       expect((await erase(body)).statusCode).toBe(400);
     }
-    expect(erasureService.eraseCanonicalCustomer).not.toHaveBeenCalled();
+    expect(erasureService.eraseCanonicalCustomerLedgered).not.toHaveBeenCalled();
   });
 
   it('maps an unconfigured deployment to 503', async () => {
-    erasureService.eraseCanonicalCustomer.mockRejectedValueOnce(
+    erasureService.eraseCanonicalCustomerLedgered.mockRejectedValueOnce(
       new ServiceUnavailableError('Customer erasure is not configured on this deployment.'),
     );
     expect((await erase()).statusCode).toBe(503);

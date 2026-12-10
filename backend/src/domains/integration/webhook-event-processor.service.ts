@@ -1,5 +1,6 @@
 import { IntegrationService } from './integration.service';
-import { Injectable, type OnModuleDestroy } from '@nestjs/common';
+import { Injectable, Optional, type OnModuleDestroy } from '@nestjs/common';
+import { ErasureLedgerGateState } from '../erasure-ledger/erasure-ledger-gate.state';
 import { OnEvent } from '@nestjs/event-emitter';
 import { and, asc, eq, inArray, lt, lte, or, sql } from 'drizzle-orm';
 import type { PgUpdateSetSource } from 'drizzle-orm/pg-core';
@@ -132,10 +133,14 @@ export class WebhookEventProcessorService implements OnModuleDestroy {
     private readonly eventBus: EventBus,
     private readonly checkoutSessionService: CheckoutSessionService,
     private readonly integrationService?: IntegrationService,
+    // Absent in unit tests built by hand; then nothing is gated.
+    @Optional() private readonly restoreGate?: ErasureLedgerGateState,
   ) {}
 
   @OnEvent('integration.webhook.received')
   async handleWebhookReceived(event: DomainEvent<WebhookReceivedPayload>): Promise<void> {
+    // While the database is being reconciled after a restore, writers wait; the poller resumes once the gate opens.
+    if (this.restoreGate && !this.restoreGate.isOpen()) return;
     try {
       await this.processEvent(event.payload.webhookEventId);
     } catch (error) {
@@ -312,6 +317,7 @@ export class WebhookEventProcessorService implements OnModuleDestroy {
 
   private async tick(): Promise<void> {
     if (this.ticking) return;
+    if (this.restoreGate && !this.restoreGate.isOpen()) return;
     this.ticking = true;
     try {
       await this.processDue();
