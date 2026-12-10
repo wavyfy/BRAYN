@@ -7,7 +7,7 @@ import { integrations } from '../../database/schema/integrations';
 import { websiteVisitors } from '../../database/schema/website-visitors';
 import { websiteSessions } from '../../database/schema/website-sessions';
 import { websiteEvents } from '../../database/schema/website-events';
-import { ConflictError, RateLimitError, UnauthenticatedError, UnauthorizedError } from '../../common/errors/app-error';
+import { ConflictError, RateLimitError, UnauthenticatedError, UnauthorizedError, ValidationError } from '../../common/errors/app-error';
 import { IdempotencyService, INGEST_IDEMPOTENCY_LEASE_MS } from '../../common/idempotency/idempotency.service';
 import { RedisService } from '../../common/rate-limit/redis.service';
 import { StructuredLoggerService } from '../../common/logging/structured-logger.service';
@@ -18,7 +18,13 @@ import type { IngestWebsiteEventInput } from './dto/ingest-website-event.schema'
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { ErasedIdentifierService, emailIdentifier } from '../commerce/erased-identifier.service';
 
-export type WebsiteEventIngestResult = { status: 'accepted' } | { status: 'duplicate' };
+/** `paused`: the workspace tracks through the Shopify app pixel, so the manual snippet's events are ignored (not an error). */
+export type WebsiteEventIngestResult = { status: 'accepted' } | { status: 'duplicate' } | { status: 'paused' };
+
+export interface PixelEventRequestContext {
+  pixelToken: string | null;
+  ip: string;
+}
 
 export interface WebsiteEventRequestContext {
   writeKey: string | null;
@@ -98,9 +104,58 @@ export class WebsiteEventIngestService {
 
     const credentials = await this.authenticate(workspaceId, context.writeKey);
     this.verifyOrigin(credentials.allowedOrigins, context.origin);
+    // The app pixel took over (explicit merchant action): a still-installed manual snippet must not double-count.
+    if (credentials.trackingMode === 'pixel') return { status: 'paused' };
 
     await this.enforceRateLimit('website-workspace', workspaceId, this.workspaceMax);
+    return this.accept(workspaceId, input, credentials.identitySecret);
+  }
 
+  /**
+   * Events from the Shopify web pixel. A pixel runs in Shopify's sandbox and holds nothing secret, so instead of a
+   * write key + the storefront's Origin it presents `pixelToken`: random, per workspace, ingest-only, issued when the
+   * pixel is provisioned and revoked on deactivate/uninstall. Because origin proves nothing here, this path (a) accepts
+   * anonymous browsing events only — never an `identity_signal`, which needs the merchant's signed secret — and (b)
+   * stamps every event `source: shopify_pixel`. Rate limits, tenant scoping and eventId de-duplication are unchanged.
+   */
+  async ingestPixel(workspaceId: string, input: IngestWebsiteEventInput, context: PixelEventRequestContext): Promise<WebsiteEventIngestResult> {
+    await this.enforceRateLimit('website-ip', context.ip, this.ipMax);
+    if (input.eventType === 'identity_signal') {
+      throw new ValidationError('The Shopify pixel cannot send identity signals.');
+    }
+
+    const integration = await this.findIntegration(workspaceId);
+    const credentials = integration && integration.status !== 'disconnected'
+      ? await this.integrationService.getCredentials(workspaceId, 'website_tracking')
+      : null;
+    const expected = credentials?.pixelToken;
+    if (!expected || credentials?.trackingMode !== 'pixel' || !context.pixelToken) {
+      throw new UnauthenticatedError('Missing or invalid pixel token.');
+    }
+    const expectedBuffer = Buffer.from(expected);
+    const suppliedBuffer = Buffer.from(context.pixelToken);
+    if (expectedBuffer.length !== suppliedBuffer.length || !timingSafeEqual(expectedBuffer, suppliedBuffer)) {
+      throw new UnauthenticatedError('Missing or invalid pixel token.');
+    }
+
+    await this.enforceRateLimit('website-workspace', workspaceId, this.workspaceMax);
+    // A public token must never be able to attach events to a visitor/session that legacy tracking (or a signed identity
+    // signal) already linked to a customer — that history feeds Customer 360 and the AI analyst's prompt. Pixel ids live
+    // in their own `px_` namespace, so pixel events stay anonymous; they are also marked as unverified.
+    return this.accept(
+      workspaceId,
+      {
+        ...input,
+        visitorId: `px_${input.visitorId}`,
+        sessionId: `px_${input.sessionId}`,
+        eventId: `px_${input.eventId}`,
+        payload: { ...input.payload, source: 'shopify_pixel', authenticity: 'unverified_public_token' },
+      },
+      undefined,
+    );
+  }
+
+  private async accept(workspaceId: string, input: IngestWebsiteEventInput, identitySecret: string | undefined): Promise<WebsiteEventIngestResult> {
     const idempotencyKey = `website-event:${workspaceId}:${input.eventId}`;
     const reserved = await this.idempotency.reserve(idempotencyKey, { leaseMs: INGEST_IDEMPOTENCY_LEASE_MS });
     if (!reserved) {
@@ -110,7 +165,7 @@ export class WebsiteEventIngestService {
     }
 
     try {
-      await this.persist(workspaceId, input, credentials.identitySecret);
+      await this.persist(workspaceId, input, identitySecret);
     } catch (error) {
       // Release so a retry with the same eventId is processed again rather
       // than reported 'duplicate'; if this write also fails, the lease
@@ -200,7 +255,7 @@ export class WebsiteEventIngestService {
     return { email, verified: supplied.length === expected.length && timingSafeEqual(supplied, expected) };
   }
 
-  private async authenticate(workspaceId: string, writeKey: string | null): Promise<{ allowedOrigins?: string; identitySecret?: string }> {
+  private async authenticate(workspaceId: string, writeKey: string | null): Promise<{ allowedOrigins?: string; identitySecret?: string; trackingMode?: string }> {
     const integration = await this.findIntegration(workspaceId);
     const credentials = integration && integration.status !== 'disconnected'
       ? await this.integrationService.getCredentials(workspaceId, 'website_tracking')
