@@ -16,7 +16,7 @@ describe('toBraynEvent', () => {
       eventId: 'evt-1',
       eventType: 'page_view',
       sessionId: 'client-1-20261210',
-      payload: { url: 'https://shop.test/p', referrer: 'https://g.test/' },
+      payload: { url: 'https://shop.test/p', referrer: 'https://g.test' },
     });
   });
 
@@ -29,7 +29,8 @@ describe('toBraynEvent', () => {
     expect(json).not.toContain('jane@example.com');
     expect(json).not.toContain('+911234567890');
     expect(json).not.toContain('shippingAddress');
-    expect(mapped?.payload).toMatchObject({ stage: 'completed', total: 9, currency: 'INR', orderId: 'o1' });
+    expect(mapped?.payload).toMatchObject({ stage: 'completed', total: 9, currency: 'INR' });
+    expect(mapped?.payload).not.toHaveProperty('orderId');
   });
 
   it('drops unknown events and events without safe ids', () => {
@@ -50,7 +51,7 @@ describe('event field paths follow Shopify’s published event types', () => {
   it('F2: strips query strings, fragments, credentials and checkout/order tokens from url and referrer', () => {
     const href = (h: string, referrer = 'https://google.test/search?q=secret#x') =>
       toBraynEvent('page_viewed', { ...event, context: { document: { location: { href: h }, title: 'T', referrer } } })!.payload;
-    expect(href('https://shop.test/products/a?utm_source=x&token=abc#frag')).toMatchObject({ url: 'https://shop.test/products/a', referrer: 'https://google.test/search' });
+    expect(href('https://shop.test/products/a?utm_source=x&token=abc#frag')).toMatchObject({ url: 'https://shop.test/products/a', referrer: 'https://google.test' });
     expect(href('https://shop.test/checkouts/cn/TOKEN123/en-us?key=k')).toMatchObject({ url: 'https://shop.test/checkouts/[redacted]', title: undefined });
     expect(href('https://shop.test/69/orders/abcdef/authenticate?key=1').url).toBe('https://shop.test/69/orders/[redacted]');
     expect(href('https://shop.test/account/orders/1').url).toBe('https://shop.test/account/[redacted]');

@@ -59,6 +59,11 @@ const safeUrl = (value: unknown): string | undefined => {
   const match = /^(https?:\/\/[^/@\s]+)(\/[^\s]*)?$/i.exec(value.split('#')[0]!.split('?')[0]!);
   return match ? `${match[1]}${(match[2] ?? '/').replace(SENSITIVE_PATH, '/$1/[redacted]')}`.slice(0, MAX_TEXT) : undefined;
 };
+/** Referrer is reduced to its origin: its path/query can carry search terms or identifiers. */
+const originOf = (value: unknown): string | undefined => {
+  const url = safeUrl(value);
+  return url ? new URL(url).origin : undefined;
+};
 const idOf = (value: unknown): string | undefined => (typeof value === 'string' || typeof value === 'number' ? String(value).slice(0, 128) : undefined);
 const num = (value: unknown): number | undefined => {
   const n = typeof value === 'string' ? Number(value) : value;
@@ -75,7 +80,7 @@ export function toBraynEvent(name: string, event: ShopifyPixelEvent): BraynEvent
   const url = safeUrl(document?.location?.href);
   // A title can carry what the path hid (an order name on a status page): omit it wherever the URL was redacted.
   const payload: Record<string, unknown> = { url, title: url?.includes('[redacted]') ? undefined : clip(document?.title, 200) };
-  if (name === 'page_viewed') payload.referrer = safeUrl(document?.referrer);
+  if (name === 'page_viewed') payload.referrer = originOf(document?.referrer);
   if (name === 'product_viewed') payload.productId = idOf(event.data?.productVariant?.product?.id ?? event.data?.productVariant?.id);
   // Search terms are free text and can hold PII (an email, a name): only the result count is kept.
   if (name === 'search_submitted') payload.resultCount = num(event.data?.searchResult?.productVariants?.length);
@@ -88,7 +93,6 @@ export function toBraynEvent(name: string, event: ShopifyPixelEvent): BraynEvent
     payload.stage = name === 'checkout_completed' ? 'completed' : 'started';
     payload.total = num(event.data?.checkout?.totalPrice?.amount);
     payload.currency = clip(event.data?.checkout?.currencyCode, 8);
-    if (name === 'checkout_completed') payload.orderId = idOf(event.data?.checkout?.order?.id);
   }
   return {
     visitorId: clientId,

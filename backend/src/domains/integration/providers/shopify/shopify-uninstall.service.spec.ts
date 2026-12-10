@@ -58,7 +58,7 @@ describe('ShopifyUninstallService', () => {
     expect(integrationService.disconnect).toHaveBeenCalledWith('ws_1', 'shopify', '1');
   });
 
-  it('revokes the app pixel of every matching workspace — also on a redelivery — and never another store’s', async () => {
+  it('revokes the app pixel only of live rows this installation owns: never a retained former holder or another store', async () => {
     const { service, pixel } = makeService({
       rows: [
         { workspaceId: 'ws_1', status: 'connected', shopifyShopId: '1' },
@@ -69,9 +69,35 @@ describe('ShopifyUninstallService', () => {
 
     await service.handle(BODY, signedHeaders());
 
-    expect(pixel.revokeForWorkspace).toHaveBeenCalledWith('ws_1');
-    expect(pixel.revokeForWorkspace).toHaveBeenCalledWith('ws_2');
-    expect(pixel.revokeForWorkspace).not.toHaveBeenCalledWith('ws_other');
+    expect(pixel.revokeForWorkspace.mock.calls).toEqual([['ws_1']]);
+  });
+
+  it('revokes before it disconnects, and a failed revoke leaves the row live so Shopify retries', async () => {
+    const { service, pixel, integrationService } = makeService();
+    const order: string[] = [];
+    pixel.revokeForWorkspace.mockImplementationOnce(async () => {
+      order.push('revoke');
+      return undefined;
+    });
+    (integrationService.disconnect as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => {
+      order.push('disconnect');
+      return {};
+    });
+    await service.handle(BODY, signedHeaders());
+    expect(order).toEqual(['revoke', 'disconnect']);
+
+    pixel.revokeForWorkspace.mockRejectedValueOnce(new Error('db down'));
+    (integrationService.disconnect as ReturnType<typeof vi.fn>).mockClear();
+    await expect(service.handle(BODY, signedHeaders())).rejects.toThrow('db down');
+    expect(integrationService.disconnect).not.toHaveBeenCalled();
+  });
+
+  it('a repeated uninstall revokes nothing: the rows are already disconnected', async () => {
+    const { service, pixel } = makeService({ rows: [{ workspaceId: 'ws_1', status: 'disconnected', shopifyShopId: '1' }] });
+
+    await service.handle(BODY, signedHeaders());
+
+    expect(pixel.revokeForWorkspace).not.toHaveBeenCalled();
   });
 
   it('disconnects every workspace connected to that shop (one app token per shop, now revoked for all)', async () => {

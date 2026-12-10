@@ -617,6 +617,26 @@ export class IntegrationService {
     });
   }
 
+  /**
+   * Pixel events stored before order ids were dropped from the payload carry the order id (numeric, or a
+   * `gid://shopify/Order/<n>` form). Erased orders take those events with them; new events never hold an order id.
+   */
+  private async deleteShopifyPixelEventsForOrders(tx: NodePgDatabase, workspaceId: string, orderExternalIds: string[]): Promise<void> {
+    if (orderExternalIds.length === 0) {
+      return;
+    }
+    await tx.delete(websiteEvents).where(
+      and(
+        eq(websiteEvents.workspaceId, workspaceId),
+        sql`${websiteEvents.payload}->>'source' = 'shopify_pixel'`,
+        sql`regexp_replace(${websiteEvents.payload}->>'orderId', '^.*/', '') in (${sql.join(
+          orderExternalIds.map((id) => sql`${id}`),
+          sql`, `,
+        )})`,
+      ),
+    );
+  }
+
   /** Erases listed orders (by provider order id) of one integration, with their unlinked checkout signals. */
   private async deleteOrdersByExternalId(
     tx: NodePgDatabase,
@@ -627,6 +647,8 @@ export class IntegrationService {
     if (orderExternalIds.length === 0) {
       return 0;
     }
+    // Before the order lookup: the events go even when the order itself was never imported or is already gone.
+    await this.deleteShopifyPixelEventsForOrders(tx, workspaceId, orderExternalIds);
     const rows = await tx
       .select({ id: commerceOrders.id, sessionId: commerceOrders.externalCheckoutSessionId })
       .from(commerceOrders)
@@ -667,6 +689,7 @@ export class IntegrationService {
       .select({ id: commerceOrders.id, externalId: commerceOrders.externalId })
       .from(commerceOrders)
       .where(and(eq(commerceOrders.workspaceId, workspaceId), eq(commerceOrders.customerId, commerceCustomerId)));
+    await this.deleteShopifyPixelEventsForOrders(tx, workspaceId, orderRows.map((row) => row.externalId));
     await this.deleteOrderRows(
       tx,
       workspaceId,
@@ -730,6 +753,12 @@ export class IntegrationService {
       await lockCatalogForErasure(tx, integration.id);
 
       await this.purgeIntegrationCommerceData(tx, integration.workspaceId, integration.id);
+
+      // The shop is gone: every event its public-token pixel stored for this workspace goes too (pseudonymous visitor and
+      // session rows stay; they hold no store or person identifier).
+      if (integration.provider === 'shopify') {
+        await tx.delete(websiteEvents).where(and(eq(websiteEvents.workspaceId, integration.workspaceId), sql`${websiteEvents.payload}->>'source' = 'shopify_pixel'`));
+      }
 
       // Catalog data — integration-scoped, not customer-scoped, so out of purgeIntegrationCommerceData's remit.
       await tx

@@ -22,7 +22,8 @@ describe('sanitizePixelPayload', () => {
   it('keeps only allowlisted scalar fields; query text, emails and unknown keys never reach storage', () => {
     const out = sanitizePixelPayload({
       url: 'https://shop.test/p?token=t',
-      referrer: 'https://g.test/?q=a',
+      referrer: 'https://g.test/search/deep?q=a',
+      orderId: '5551234',
       title: 'Product',
       query: 'jane@example.com',
       email: 'jane@example.com',
@@ -36,7 +37,7 @@ describe('sanitizePixelPayload', () => {
       source: 'spoofed',
       authenticity: 'verified',
     });
-    expect(out).toEqual({ url: 'https://shop.test/p', referrer: 'https://g.test/', title: 'Product', productId: '99', quantity: 2, total: 10.5, currency: 'USD', resultCount: 3 });
+    expect(out).toEqual({ url: 'https://shop.test/p', referrer: 'https://g.test', title: 'Product', productId: '99', quantity: 2, total: 10.5, currency: 'USD', resultCount: 3 });
   });
 
   it('drops the title where the url was redacted, and ignores wrongly typed values', () => {

@@ -75,7 +75,13 @@ export class ShopifyUninstallService {
     const matching = rows.filter((row) => row.shopifyShopId === shopId);
     let disconnected = 0;
     for (const integration of matching) {
+      // A disconnected row is a retained former holder (or a redelivery): its workspace no longer owns this
+      // installation, so neither its Shopify connection nor its tracking is touched.
       if (integration.status === 'disconnected') continue;
+      // The pixel token dies with the installation that owns it, and only that: revoked BEFORE the disconnect so a
+      // failure leaves the row live and Shopify's retry repeats both steps (revocation is idempotent). The workspace's
+      // own website-tracking connection, snippet settings and imported events stay, as in the #65 uninstall contract.
+      await this.shopifyPixel.revokeForWorkspace(integration.workspaceId);
       if (await this.integrationService.disconnect(integration.workspaceId, 'shopify', shopId)) disconnected++;
     }
 
@@ -95,12 +101,6 @@ export class ShopifyUninstallService {
       });
     }
 
-    // The app's pixel token dies with the installation (also on a redelivery). Nothing else in website tracking is
-    // touched here: imported events and the merchant's own snippet settings stay. Kept after the logging block, away
-    // from the disconnect loop, so it composes with C2's `disconnectWebsiteTracking` change without a textual conflict.
-    for (const integration of matching) {
-      await this.shopifyPixel.revokeForWorkspace(integration.workspaceId);
-    }
     return { disconnected };
   }
 
