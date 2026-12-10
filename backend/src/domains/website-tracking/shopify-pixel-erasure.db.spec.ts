@@ -45,6 +45,7 @@ describe('Shopify pixel events under privacy erasure (real DB)', { timeout: 120_
   const pixel = (orderId: string) => ({ source: 'shopify_pixel', stage: 'completed', orderId });
 
   beforeAll(async () => {
+    process.env.SHOPIFY_WEB_PIXEL_ENABLED = 'true';
     moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
     await moduleRef.init();
     db = moduleRef.get(DatabaseService);
@@ -61,6 +62,7 @@ describe('Shopify pixel events under privacy erasure (real DB)', { timeout: 120_
   }, 60_000);
 
   afterAll(async () => {
+    delete process.env.SHOPIFY_WEB_PIXEL_ENABLED;
     vi.restoreAllMocks();
     if (!db?.isConfigured()) return;
     const ids = [x, y];
