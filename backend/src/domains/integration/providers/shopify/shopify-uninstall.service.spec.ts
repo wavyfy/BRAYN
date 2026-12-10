@@ -36,6 +36,7 @@ function makeService(
   const config = { get: (key: keyof Env) => env[key] } as unknown as ConfigService<Env, true>;
   const integrationService = {
     disconnect: vi.fn(async () => ({})),
+    disconnectWebsiteTracking: vi.fn(async () => true),
     resolveShopHolders: vi.fn(async () => ({ holders: rows, conflicts: options.conflicts ?? [] })),
   } as unknown as IntegrationService;
   const logger = { event: vi.fn() } as unknown as StructuredLoggerService;
@@ -65,6 +66,22 @@ describe('ShopifyUninstallService', () => {
 
     await expect(service.handle(BODY, signedHeaders())).resolves.toEqual({ disconnected: 2 });
     expect(integrationService.disconnect).toHaveBeenCalledWith('ws_2', 'shopify', '1');
+  });
+
+  it('also disconnects each matching workspace’s website tracking, never one of a different same-domain store', async () => {
+    const { service, integrationService } = makeService({
+      rows: [
+        { workspaceId: 'ws_1', status: 'connected', shopifyShopId: '1' },
+        { workspaceId: 'ws_2', status: 'disconnected', shopifyShopId: '1' },
+      ],
+      conflicts: [{ workspaceId: 'ws_other', status: 'connected', shopifyShopId: '2' }],
+    });
+
+    await service.handle(BODY, signedHeaders());
+    // ws_2 is a redelivery: its Shopify row is already disconnected, its tracking still gets cleaned.
+    expect(integrationService.disconnectWebsiteTracking).toHaveBeenCalledWith('ws_1');
+    expect(integrationService.disconnectWebsiteTracking).toHaveBeenCalledWith('ws_2');
+    expect(integrationService.disconnectWebsiteTracking).not.toHaveBeenCalledWith('ws_other');
   });
 
   it('resolves by the payload shop id (stable across domain aliases) and never disconnects a same-domain different store', async () => {

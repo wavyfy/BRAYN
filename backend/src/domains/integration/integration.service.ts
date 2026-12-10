@@ -415,6 +415,18 @@ export class IntegrationService {
   }
 
   /**
+   * Shopify uninstall: the merchant's storefront tracking goes with the app. Disconnects the workspace's
+   * `website_tracking` integration if it exists and is still live — write key, identity secret and allowed origins are
+   * cleared and ingestion starts refusing it; every imported event and customer row stays. Returns whether it changed.
+   */
+  async disconnectWebsiteTracking(workspaceId: string): Promise<boolean> {
+    const existing = await this.findByProvider(workspaceId, 'website_tracking');
+    if (!existing || existing.status === 'disconnected') return false;
+    await this.disconnect(workspaceId, 'website_tracking');
+    return true;
+  }
+
+  /**
    * Purges a disconnected integration's customer data once
    * `CUSTOMER_DATA_RETENTION_DAYS` has elapsed since it was disconnected
    * (doc18 Security/PII — data minimization; Shopify Protected Customer
