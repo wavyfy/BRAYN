@@ -9,6 +9,7 @@ import { websiteSessions } from '../../database/schema/website-sessions';
 import { websiteEvents } from '../../database/schema/website-events';
 import { ConflictError, RateLimitError, UnauthenticatedError, UnauthorizedError, ValidationError } from '../../common/errors/app-error';
 import { IdempotencyService, INGEST_IDEMPOTENCY_LEASE_MS } from '../../common/idempotency/idempotency.service';
+import { sanitizePixelPayload } from './pixel-payload';
 import { RedisService } from '../../common/rate-limit/redis.service';
 import { StructuredLoggerService } from '../../common/logging/structured-logger.service';
 import type { Env } from '../../config/env.schema';
@@ -149,7 +150,7 @@ export class WebsiteEventIngestService {
         visitorId: `px_${input.visitorId}`,
         sessionId: `px_${input.sessionId}`,
         eventId: `px_${input.eventId}`,
-        payload: { ...input.payload, source: 'shopify_pixel', authenticity: 'unverified_public_token' },
+        payload: { ...sanitizePixelPayload(input.payload), source: 'shopify_pixel', authenticity: 'unverified_public_token' },
       },
       undefined,
     );

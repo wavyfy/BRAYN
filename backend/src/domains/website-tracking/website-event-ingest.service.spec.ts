@@ -164,6 +164,22 @@ describe('WebsiteEventIngestService', () => {
       expect(stored.payload).toEqual({ url: 'https://shop.test/', source: 'shopify_pixel', authenticity: 'unverified_public_token' });
     });
 
+    it('F2: the STORED payload is allowlisted and sanitized — no query strings, search terms, checkout tokens, emails or spoofed stamps', async () => {
+      const { service, eventInsertChain } = makeDeps({ credentials: PIXEL_CREDENTIALS });
+      await service.ingestPixel(
+        'ws_1',
+        {
+          ...baseInput,
+          payload: { url: 'https://shop.test/checkouts/cn/SECRET?key=k#x', title: 'Order for Jane', query: 'jane@example.com', email: 'jane@example.com', source: 'spoofed', authenticity: 'verified' },
+        },
+        pixelCtx,
+      );
+      const stored = (eventInsertChain.values as ReturnType<typeof vi.fn>).mock.calls[0]![0] as { payload: Record<string, unknown> };
+      expect(stored.payload).toEqual({ url: 'https://shop.test/checkouts/[redacted]', source: 'shopify_pixel', authenticity: 'unverified_public_token' });
+      const text = JSON.stringify(stored);
+      for (const secret of ['SECRET', 'jane', 'key=k']) expect(text).not.toContain(secret);
+    });
+
     it.each([
       ['no token', { pixelToken: null, ip: '1.1.1.1' }],
       ['a wrong token', { pixelToken: 'nope', ip: '1.1.1.1' }],

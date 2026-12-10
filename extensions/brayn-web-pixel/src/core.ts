@@ -6,6 +6,8 @@
  * Privacy rules enforced here:
  * - deny by default: nothing is sent until consent is known to be granted, and again as soon as it is withdrawn;
  * - no identifiers are created or stored — Shopify's own `clientId` is the visitor id, Shopify's event `id` the event id;
+ * - URLs are reduced to origin + path (no query string, fragment or credentials; checkout/order/account path tails are
+ *   redacted), and search terms are never sent;
  * - no PII is read: checkout email/phone/address are never forwarded, and no identity_signal is sent (those need a
  *   merchant-server HMAC signature, which a pixel cannot hold).
  */
@@ -50,6 +52,13 @@ const ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 /** The server rejects a whole event whose payload exceeds 4 KB; clip free text so one long title never drops an event. */
 const MAX_TEXT = 500;
 const clip = (value: unknown, max = MAX_TEXT): string | undefined => (typeof value === 'string' ? value.slice(0, max) : undefined);
+/** Mirrors backend `pixel-payload.ts`: no query string, fragment, credentials, or checkout/order/account path tail. */
+const SENSITIVE_PATH = /\/(checkouts?|orders?|account|invoices?|authentication|cart\/c)(\/.*)$/i;
+const safeUrl = (value: unknown): string | undefined => {
+  if (typeof value !== 'string') return undefined;
+  const match = /^(https?:\/\/[^/@\s]+)(\/[^\s]*)?$/i.exec(value.split('#')[0]!.split('?')[0]!);
+  return match ? `${match[1]}${(match[2] ?? '/').replace(SENSITIVE_PATH, '/$1/[redacted]')}`.slice(0, MAX_TEXT) : undefined;
+};
 const idOf = (value: unknown): string | undefined => (typeof value === 'string' || typeof value === 'number' ? String(value).slice(0, 128) : undefined);
 const num = (value: unknown): number | undefined => {
   const n = typeof value === 'string' ? Number(value) : value;
@@ -63,10 +72,13 @@ export function toBraynEvent(name: string, event: ShopifyPixelEvent): BraynEvent
   if (!eventType || !clientId || !eventId || !ID_PATTERN.test(clientId) || !ID_PATTERN.test(eventId)) return null;
   const day = (event.timestamp ?? '').slice(0, 10).replace(/-/g, '');
   const document = event.context?.document;
-  const payload: Record<string, unknown> = { url: clip(document?.location?.href), title: clip(document?.title, 200) };
-  if (name === 'page_viewed') payload.referrer = clip(document?.referrer);
+  const url = safeUrl(document?.location?.href);
+  // A title can carry what the path hid (an order name on a status page): omit it wherever the URL was redacted.
+  const payload: Record<string, unknown> = { url, title: url?.includes('[redacted]') ? undefined : clip(document?.title, 200) };
+  if (name === 'page_viewed') payload.referrer = safeUrl(document?.referrer);
   if (name === 'product_viewed') payload.productId = idOf(event.data?.productVariant?.product?.id ?? event.data?.productVariant?.id);
-  if (name === 'search_submitted') payload.query = clip(event.data?.searchResult?.query, 200);
+  // Search terms are free text and can hold PII (an email, a name): only the result count is kept.
+  if (name === 'search_submitted') payload.resultCount = num(event.data?.searchResult?.productVariants?.length);
   if (name === 'product_added_to_cart') {
     payload.action = 'add';
     payload.productId = idOf(event.data?.cartLine?.merchandise?.product?.id ?? event.data?.cartLine?.merchandise?.id);
