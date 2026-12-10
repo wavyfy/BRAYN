@@ -209,17 +209,55 @@ describe('ShopifyComplianceService', () => {
       expect(integrationService.purgeCommerceCustomer).not.toHaveBeenCalled();
     });
 
-    it('does nothing when the payload has no customer id', async () => {
+    it('an email-only request erases nothing but still blocks the email, and stays an open customer_unresolved exception', async () => {
       const { database, set } = makeDatabase();
       const integration = { id: 'int_1', workspaceId: 'ws_1' };
+      const erased = makeErased();
       const integrationService = {
         resolveShopHolders: vi.fn(async () => ({ holders: [integration], conflicts: [] })),
+        recordShopifyShopId: vi.fn(async () => 'ok'),
+        purgeCommerceCustomer: vi.fn(async (_w: string, _i: string, _e: unknown, _o: unknown, hook: { lock: (tx: unknown) => Promise<void>; record: (tx: unknown, e: string[]) => Promise<void> }) => {
+          const tx = { execute: vi.fn(async () => ({ rows: [{ setting: '0' }] })) };
+          await hook.lock(tx);
+          await hook.record(tx, []);
+          return { found: false, canonicalCustomerRemoved: false, ordersErased: 0 };
+        }),
+      } as unknown as IntegrationService;
+      const service = new ShopifyComplianceService(makeConfig(), database, integrationService, makeLogger(), erased);
+
+      const rawBody = JSON.stringify({ shop_id: 954889, shop_domain: 'wavyfyy.myshopify.com', customer: { email: ' Jane@Example.com ' } });
+      await service.handle('customers/redact', rawBody, { 'x-shopify-hmac-sha256': sign(rawBody) });
+
+      expect(integrationService.purgeCommerceCustomer).toHaveBeenCalledWith('ws_1', 'int_1', undefined, [], expect.any(Object));
+      expect(erased.record).toHaveBeenCalledWith(expect.anything(), 'ws_1', [{ kind: 'email', value: 'jane@example.com' }]);
+      expect(set).toHaveBeenCalledWith(expect.objectContaining({ status: 'exception', exceptionReason: 'customer_unresolved' }));
+    });
+
+    it('an email-only request fails closed without ERASURE_HMAC_SECRET, like every other redact', async () => {
+      const { database } = makeDatabase();
+      const purge = vi.fn();
+      const integrationService = {
+        resolveShopHolders: vi.fn(async () => ({ holders: [{ id: 'int_1', workspaceId: 'ws_1' }], conflicts: [] })),
+        recordShopifyShopId: vi.fn(async () => 'ok'),
+        purgeCommerceCustomer: purge,
+      } as unknown as IntegrationService;
+      const service = new ShopifyComplianceService(makeConfig(), database, integrationService, makeLogger(), makeErased({ configured: false }));
+
+      const rawBody = JSON.stringify({ shop_id: 954889, shop_domain: 'wavyfyy.myshopify.com', customer: { email: 'jane@example.com' } });
+      await expect(service.handle('customers/redact', rawBody, { 'x-shopify-hmac-sha256': sign(rawBody) })).rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE' });
+      expect(purge).not.toHaveBeenCalled();
+    });
+
+    it('a request with no id, no orders and no email touches nothing and stays an exception', async () => {
+      const { database, set } = makeDatabase();
+      const integrationService = {
+        resolveShopHolders: vi.fn(async () => ({ holders: [{ id: 'int_1', workspaceId: 'ws_1' }], conflicts: [] })),
         recordShopifyShopId: vi.fn(async () => 'ok'),
         purgeCommerceCustomer: vi.fn(),
       } as unknown as IntegrationService;
       const service = new ShopifyComplianceService(makeConfig(), database, integrationService, makeLogger(), makeErased());
 
-      const rawBody = JSON.stringify({ shop_id: 954889, shop_domain: 'wavyfyy.myshopify.com', customer: { email: 'jane@example.com' } });
+      const rawBody = JSON.stringify({ shop_id: 954889, shop_domain: 'wavyfyy.myshopify.com', customer: {} });
       await service.handle('customers/redact', rawBody, { 'x-shopify-hmac-sha256': sign(rawBody) });
 
       expect(integrationService.purgeCommerceCustomer).not.toHaveBeenCalled();
@@ -338,12 +376,15 @@ describe('ShopifyComplianceService', () => {
       const rawBody = JSON.stringify(payload);
       return service.handle(topic, rawBody, { 'x-shopify-hmac-sha256': sign(rawBody), 'x-shopify-webhook-id': 'wh_1' });
     };
+    /** A transaction stand-in for lockWithin's `set_config` statements (no lock_timeout in force). */
+    const fakeTx = () => ({ execute: vi.fn(async () => ({ rows: [{ setting: '0' }] })) });
     /** purgeCommerceCustomer stub that runs the tombstone hook the way the real transaction does. */
     function purgeRunningHook(storedEmail?: string) {
       return vi.fn(async (workspaceId: string, _i: string, _e: unknown, _o: unknown, tombstones: { lock: (tx: unknown) => Promise<void>; record: (tx: unknown, e: string[]) => Promise<void> }) => {
-        await tombstones.lock({});
-        await tombstones.record({}, []);
-        if (storedEmail) await tombstones.record({}, [storedEmail]);
+        const tx = fakeTx();
+        await tombstones.lock(tx);
+        await tombstones.record(tx, []);
+        if (storedEmail) await tombstones.record(tx, [storedEmail]);
         return { found: true, canonicalCustomerRemoved: false, ordersErased: 0, workspaceId };
       });
     }

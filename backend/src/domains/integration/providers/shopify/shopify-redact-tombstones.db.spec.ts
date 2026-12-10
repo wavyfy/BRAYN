@@ -21,7 +21,7 @@ import { erasedCustomerIdentifiers } from '../../../../database/schema/erased-cu
 import { shopifyComplianceWebhooks } from '../../../../database/schema/shopify-compliance-webhooks';
 import { CustomerService, type NormalizedCustomer } from '../../../commerce/customer.service';
 import { OrderService, type NormalizedOrder } from '../../../commerce/order.service';
-import { ErasedIdentifierService } from '../../../commerce/erased-identifier.service';
+import { ErasedIdentifierService, lockErasureShared } from '../../../commerce/erased-identifier.service';
 import { WebsiteTrackingKeyService } from '../../../website-tracking/website-tracking-key.service';
 import { IntegrationService } from '../../integration.service';
 import { ShopifyComplianceService } from './shopify-compliance.service';
@@ -226,6 +226,52 @@ describe('Shopify redact tombstones + uninstall cleanup (real DB)', { timeout: 1
     expect(await customerRows(shopA.workspaceId, '4001')).toHaveLength(0);
     expect(await orderRows(shopA.workspaceId, '6001')).toHaveLength(0);
     expect((await tombstones(shopA.workspaceId)).length).toBeGreaterThan(beforeRetry);
+  });
+
+  it('email-only redact: erases nothing, stays an open customer_unresolved exception, but the email can no longer be recreated', async () => {
+    await customers.upsertMany(shopA.workspaceId, shopA.integrationId, 'shopify', [customer('9101', 'only.email@example.com')]);
+    const webhookId = randomUUID();
+
+    await redact(shopA, { customer: { email: ' Only.Email@Example.com ' } }, webhookId);
+
+    const row = await complianceRow(webhookId);
+    expect(row?.status).toBe('exception');
+    expect(row?.exceptionReason).toBe('customer_unresolved');
+    expect(await customerRows(shopA.workspaceId, '9101')).toHaveLength(1); // nothing verified to erase: kept for the operator
+    expect((await tombstones(shopA.workspaceId)).some((blocked) => blocked.kind === 'email')).toBe(true);
+    await customers.upsertMany(shopA.workspaceId, shopA.integrationId, 'shopify', [customer('9102', 'ONLY.EMAIL@example.com')]);
+    expect(await customerRows(shopA.workspaceId, '9102')).toHaveLength(0);
+    expect(await tombstones(shopB.workspaceId)).toHaveLength(0);
+  });
+
+  it('a busy erasure lock fails the delivery within the 3 s budget (under Shopify’s 5 s limit), writes nothing, and the retry completes', async () => {
+    await customers.upsertMany(shopA.workspaceId, shopA.integrationId, 'shopify', [customer('9201', 'locked@example.com')]);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let held!: () => void;
+    const holding = new Promise<void>((resolve) => (held = resolve));
+    // An in-flight ingestion write: holds the shared side of the workspace erasure lock until released.
+    const inFlight = db.transaction(async (tx) => {
+      await lockErasureShared(tx, shopA.workspaceId);
+      held();
+      await gate;
+    });
+    await holding;
+    const webhookId = randomUUID();
+    const started = Date.now();
+    try {
+      await expect(redact(shopA, { customer: { id: 9201, email: 'locked@example.com' } }, webhookId)).rejects.toMatchObject({ code: 'SERVICE_UNAVAILABLE' });
+      const waited = Date.now() - started;
+      expect(waited).toBeGreaterThanOrEqual(2500);
+      expect(waited).toBeLessThan(4800);
+      expect(await customerRows(shopA.workspaceId, '9201')).toHaveLength(1);
+      expect((await complianceRow(webhookId))?.status).toBe('failed');
+    } finally {
+      release();
+      await inFlight;
+    }
+    await redact(shopA, { customer: { id: 9201, email: 'locked@example.com' } }, webhookId);
+    expect(await customerRows(shopA.workspaceId, '9201')).toHaveLength(0);
   });
 
   it('concurrent redaction and ingestion: after both settle, the erased customer never exists', async () => {

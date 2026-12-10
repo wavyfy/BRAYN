@@ -58,6 +58,11 @@ const keyOf = (identifier: ErasedIdentifier) => `${identifier.kind}${SEP}${ident
  * Fail closed: identifiers can only be hashed with `ERASURE_HMAC_SECRET`. If a workspace has block-list rows but the
  * secret is missing, or the rows were written under a different secret (`keyId`), `findBlocked` throws instead of
  * letting an erased person back in — the write retries / dead-letters until the configuration is fixed.
+ *
+ * Key custody: ERASURE_HMAC_SECRET must be identical on every backend that writes (a different value fails closed as
+ * above), kept outside Neon (a database restore must not take the key with it), and NEVER rotated: there is no
+ * re-keying — `record` would add rows under the new key and `findBlocked` would then refuse every write in that
+ * workspace. Rotation needs a designed migration (re-derive every HMAC from plaintext, which is not retained).
  */
 @Injectable()
 export class ErasedIdentifierService {
