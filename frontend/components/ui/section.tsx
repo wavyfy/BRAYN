@@ -48,3 +48,40 @@ export function SectionHeader({
     </div>
   );
 }
+
+/**
+ * A titled group laid out as a row: the group's name and description on the left, its options on the right, so the
+ * name lines up with the first option. Stacks (name above options) below `lg`.
+ */
+export function SectionGroup({
+  id,
+  icon,
+  title,
+  description,
+  className,
+  children,
+}: {
+  id?: string;
+  icon?: ReactNode;
+  title: string;
+  description?: ReactNode;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <section id={id} aria-labelledby={id ? `${id}-heading` : undefined} className={cn('grid grid-cols-1 gap-4 lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-8', className)}>
+      <div className="min-w-0 lg:sticky lg:top-4 lg:self-start">
+        {icon && (
+          <span aria-hidden className="mb-3 flex h-8 w-8 items-center justify-center rounded-lg bg-accent-soft text-accent ring-1 ring-inset ring-accent/20">
+            {icon}
+          </span>
+        )}
+        <h2 id={id ? `${id}-heading` : undefined} className="text-sm font-semibold text-foreground">
+          {title}
+        </h2>
+        {description && <p className="mt-1 text-[13px] leading-5 text-muted-foreground">{description}</p>}
+      </div>
+      <div className="min-w-0 space-y-4">{children}</div>
+    </section>
+  );
+}

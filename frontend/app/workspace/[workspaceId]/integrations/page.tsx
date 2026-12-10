@@ -5,7 +5,7 @@ import { ApiErrorState } from '@/components/api-error-state';
 import { PageBody, PageHeader } from '@/components/ui/page-header';
 import { StatusBadge, type BadgeTone } from '@/components/ui/status-badge';
 import { CursorIcon, IntegrationsIcon, OrderIcon } from '@/components/ui/icons';
-import { SectionHeader } from '@/components/ui/section';
+import { SectionGroup } from '@/components/ui/section';
 import { ConnectForm } from './connect-form';
 import { ShopifyConnect } from './shopify-connect';
 import { IntegrationActions, type ImportRun } from './integration-actions';
@@ -191,7 +191,7 @@ export default async function IntegrationsPage(props: {
     <main>
       <PageHeader title="Integrations" description="The stores BRAYN imports customers, orders and products from, and BRAYN's own website tracking." />
 
-      <PageBody className="space-y-4">
+      <PageBody className="space-y-8">
         {searchParams.shopify === 'connected' && (
           <p role="status" className="rounded-lg bg-success/[0.07] px-3 py-2 text-[13px] text-success ring-1 ring-inset ring-success/20">
             Shopify connected.
@@ -203,8 +203,7 @@ export default async function IntegrationsPage(props: {
           </p>
         )}
 
-      <SectionHeader icon={<IntegrationsIcon />} title="Commerce platform" description="Choose the platform your store runs on. BRAYN needs one connected store for customer intelligence." />
-      <div className="grid grid-cols-1 gap-4">
+      <SectionGroup icon={<IntegrationsIcon />} title="Commerce platform" description="Choose the platform your store runs on. BRAYN needs one connected store for customer intelligence.">
         <ProviderCard
           workspaceId={workspaceId}
           provider="shopify"
@@ -240,10 +239,9 @@ export default async function IntegrationsPage(props: {
           setup={woocommerceWebhookSettings && <WooCommerceWebhookSetup workspaceId={workspaceId} settings={woocommerceWebhookSettings} />}
         />
 
-      </div>
+      </SectionGroup>
 
-      <SectionHeader className="pt-6" icon={<CursorIcon />} title="Optional" description="Extra signals that enrich customer intelligence. None of these is required." />
-      <div className="grid grid-cols-1 gap-4">
+      <SectionGroup className="border-t border-border pt-8" icon={<CursorIcon />} title="Optional" description="Extra signals that enrich customer intelligence. None of these is required.">
         <ProviderCard
           workspaceId={workspaceId}
           provider="website_tracking"
@@ -276,7 +274,7 @@ export default async function IntegrationsPage(props: {
             <p className="text-[13px] text-muted-foreground">Optional — not needed to use BRAYN with your store. Setup will appear here when available.</p>
           </div>
         </Card>
-      </div>
+      </SectionGroup>
       </PageBody>
     </main>
   );

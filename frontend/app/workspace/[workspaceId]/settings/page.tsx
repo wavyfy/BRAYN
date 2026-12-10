@@ -2,7 +2,7 @@ import { apiFetch, ApiError } from '@/lib/api';
 import { ApiErrorState } from '@/components/api-error-state';
 import { Card } from '@/components/ui/card';
 import { PageBody, PageHeader } from '@/components/ui/page-header';
-import { SectionHeader } from '@/components/ui/section';
+import { SectionGroup } from '@/components/ui/section';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { ThemeToggle } from '@/components/theme';
 import { Avatar } from '@/components/ui/avatar';
@@ -46,10 +46,9 @@ export default async function SettingsPage(props: { params: Promise<{ workspaceI
       <PageHeader title="Settings" description={workspace.name} />
 
       <PageBody>
-        <div className="max-w-3xl">
-          <div className="min-w-0 space-y-10">
-            <section id="general" className="scroll-mt-4 space-y-4">
-              <SectionHeader icon={<SettingsIcon />} title="General" description="Name and identity of this workspace." />
+        <div>
+          <div className="min-w-0 space-y-8">
+            <SectionGroup id="general" icon={<SettingsIcon />} title="General" description="Name and identity of this workspace.">
               <Card className="divide-y divide-border">
                 <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
                   <div className="flex min-w-0 items-center gap-3">
@@ -90,27 +89,27 @@ export default async function SettingsPage(props: { params: Promise<{ workspaceI
                   </div>
                 </dl>
               </Card>
-            </section>
+            </SectionGroup>
 
-            <section id="appearance" className="scroll-mt-4 space-y-4">
-              <SectionHeader icon={<MoonIcon />} title="Appearance" description="Light, dark, or follow your device. Saved in this browser only." />
+            <SectionGroup id="appearance" className="border-t border-border pt-8" icon={<MoonIcon />} title="Appearance" description="Light, dark, or follow your device. Saved in this browser only.">
               <Card className="px-5 py-4">
                 <ThemeToggle showLabels className="max-w-sm" />
               </Card>
-            </section>
+            </SectionGroup>
 
-            <section id="team" className="scroll-mt-4 space-y-4">
-              <SectionHeader
-                icon={<CustomersIcon />}
-                title="Team"
-                description={
-                  canManage
-                    ? 'Change roles, remove members or transfer ownership. Only an owner can grant or change ownership.'
-                    : 'Who has access to this workspace.'
-                }
-              />
+            <SectionGroup
+              id="team"
+              className="border-t border-border pt-8"
+              icon={<CustomersIcon />}
+              title="Team"
+              description={
+                canManage
+                  ? 'Change roles, remove members or transfer ownership. Only an owner can grant or change ownership.'
+                  : 'Who has access to this workspace.'
+              }
+            >
               <MembersCard workspaceId={workspace.id} members={members} currentUserId={currentUser.id} callerRole={role} />
-            </section>
+            </SectionGroup>
           </div>
         </div>
       </PageBody>
