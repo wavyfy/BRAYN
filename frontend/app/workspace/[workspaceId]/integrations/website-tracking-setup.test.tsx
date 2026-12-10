@@ -20,9 +20,9 @@ import { WebsiteTrackingConnect, WebsiteTrackingSetup, trackingSnippet, type Web
 const unconfigured: WebsiteTrackingSettings = { allowedOrigins: [], writeKeyConfigured: false, identitySecretConfigured: false, lastEventAt: null };
 
 describe('trackingSnippet', () => {
-  it('builds the script tag tracking.js expects', () => {
+  it('builds the script tag tracking.js expects — new installs deny tracking until the page grants consent', () => {
     expect(trackingSnippet('https://app.brayn.test', 'https://api.brayn.test', 'ws_1', 'key_1')).toBe(
-      '<script src="https://app.brayn.test/tracking.js" data-api-base="https://api.brayn.test" data-workspace-id="ws_1" data-write-key="key_1" defer></script>',
+      '<script src="https://app.brayn.test/tracking.js" data-api-base="https://api.brayn.test" data-workspace-id="ws_1" data-write-key="key_1" data-consent="required" defer></script>',
     );
   });
 });

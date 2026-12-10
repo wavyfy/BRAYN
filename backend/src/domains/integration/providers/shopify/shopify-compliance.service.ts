@@ -5,11 +5,13 @@ import { ConfigService } from '@nestjs/config';
 import { and, eq, inArray, isNotNull, or, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { DatabaseService } from '../../../../database/database.service';
+import { LockBudget, lockWithin } from '../../../../database/lock-wait';
 import { customerDataRequests } from '../../../../database/schema/customer-data-requests';
 import { shopifyComplianceWebhooks } from '../../../../database/schema/shopify-compliance-webhooks';
 import { ConflictError, NotFoundError, ProviderError, UnauthenticatedError, ValidationError } from '../../../../common/errors/app-error';
 import { StructuredLoggerService } from '../../../../common/logging/structured-logger.service';
-import { IntegrationService } from '../../integration.service';
+import { IntegrationService, type RedactionTombstones } from '../../integration.service';
+import { emailIdentifier, ErasedIdentifierService, orderIdentifier, sourceIdentifier } from '../../../commerce/erased-identifier.service';
 import { isJsonObject, shopifyNumericId, verifyShopifyHmac } from './shopify.adapter';
 import { complianceOpenIssueCounts } from './shopify-compliance-retention';
 import { decryptCredential, encryptCredential, InvalidEncryptionKeyError, parseEncryptionKey } from '../../../../common/crypto/credential-cipher';
@@ -101,6 +103,7 @@ export class ShopifyComplianceService {
     private readonly database: DatabaseService,
     private readonly integrationService: IntegrationService,
     private readonly logger: StructuredLoggerService,
+    private readonly erasedIdentifiers: ErasedIdentifierService,
   ) {}
 
   async handle(topic: string, rawBody: string, headers: Record<string, string>): Promise<void> {
@@ -405,17 +408,41 @@ export class ShopifyComplianceService {
   private async redactCustomer(holders: Holder[], body: ShopifyCompliancePayload, shopDomain: string): Promise<Outcome> {
     const externalId = shopifyNumericId(body.customer?.id);
     const orderIds = Array.isArray(body.orders_to_redact) ? body.orders_to_redact.map(String) : [];
-    if (externalId === undefined && orderIds.length === 0) {
+    const requestEmail = emailIdentifier(body.customer?.email);
+    // Nothing identifies anything to erase or block (no id, no orders, no email): the delivery stays an open exception.
+    if (externalId === undefined && orderIds.length === 0 && !requestEmail) {
       return 'nothing_found';
     }
+
+    // Fail closed before anything is deleted: without ERASURE_HMAC_SECRET the erased identifiers cannot be blocked, so
+    // erasing would let a later sync recreate the person. 503 -> run() marks the delivery `failed` (counted in
+    // openIssues for the privacy alert) and Shopify retries; nothing is logged but the webhook id.
+    // An email-only request (no numeric customer id, no orders) erases nothing — the stopgap `customer_unresolved`
+    // exception keeps it open for an operator — but its email is still blocked, so the person cannot be recreated.
+    this.erasedIdentifiers.requireConfigured();
 
     // Each holder (live, or retained after a disconnect) is erased scoped to its own integration. Sequential: a failure
     // throws (non-2xx) so Shopify redelivers; erasure is idempotent, so holders already done are a no-op on retry.
     let found = 0;
     let canonicalCustomersRemoved = 0;
     let ordersErased = 0;
+    // Shopify gives a delivery 5 s in total, so the erasure lock is waited for at most ERASURE_LOCK_BUDGET_MS (3 s)
+    // across every holder. A busy lock throws LockBusyError (503) before anything is written; Shopify retries.
+    const lockBudget = new LockBudget();
     for (const holder of holders) {
-      const result = await this.integrationService.purgeCommerceCustomer(holder.workspaceId, holder.id, externalId, orderIds);
+      // Per workspace: the block list is workspace-keyed, so another workspace's data is never touched or blocked.
+      const tombstones: RedactionTombstones = {
+        lock: (tx) => lockWithin(tx, lockBudget, 'customer-erasure', () => this.erasedIdentifiers.lockExclusive(tx, holder.workspaceId)),
+        record: async (tx, extraEmails) => {
+          await this.erasedIdentifiers.record(tx, holder.workspaceId, [
+            ...(externalId === undefined ? [] : [sourceIdentifier('shopify', externalId)]),
+            ...orderIds.map((id) => orderIdentifier('shopify', id)),
+            ...(requestEmail ? [requestEmail] : []),
+            ...extraEmails.flatMap((email) => emailIdentifier(email) ?? []),
+          ]);
+        },
+      };
+      const result = await this.integrationService.purgeCommerceCustomer(holder.workspaceId, holder.id, externalId, orderIds, tombstones);
       found += result.found ? 1 : 0;
       canonicalCustomersRemoved += result.canonicalCustomerRemoved ? 1 : 0;
       ordersErased += result.ordersErased;

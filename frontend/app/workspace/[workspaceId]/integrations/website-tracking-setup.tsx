@@ -56,7 +56,7 @@ export function WebsiteTrackingConnect({ workspaceId }: { workspaceId: string })
 
 /** The `<script>` tag a merchant pastes into their storefront — attributes match frontend/public/tracking.js. */
 export function trackingSnippet(scriptOrigin: string, apiBase: string, workspaceId: string, writeKey: string): string {
-  return `<script src="${scriptOrigin}/tracking.js" data-api-base="${apiBase}" data-workspace-id="${workspaceId}" data-write-key="${writeKey}" defer></script>`;
+  return `<script src="${scriptOrigin}/tracking.js" data-api-base="${apiBase}" data-workspace-id="${workspaceId}" data-write-key="${writeKey}" data-consent="required" defer></script>`;
 }
 
 /**
@@ -197,7 +197,7 @@ export function WebsiteTrackingSetup({ workspaceId, settings }: { workspaceId: s
           <OneTimeSecret
             label="New install snippet"
             value={snippet}
-            instructions="Paste this before </head> on every storefront page. It contains your new write key."
+            instructions="Paste this before </head> on every storefront page. It contains your new write key. Tracking stays off until your consent banner calls brayn.consent(true); call brayn.consent(false) if the visitor withdraws."
             onDone={() => {
               setSnippet(null);
               router.refresh();

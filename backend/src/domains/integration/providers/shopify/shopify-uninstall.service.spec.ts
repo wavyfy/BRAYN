@@ -67,6 +67,27 @@ describe('ShopifyUninstallService', () => {
     expect(integrationService.disconnect).toHaveBeenCalledWith('ws_2', 'shopify', '1');
   });
 
+  it('touches only the Shopify connection this installation owns: never website tracking, other integrations, retained former holders or another same-domain store', async () => {
+    const { service, integrationService } = makeService({
+      rows: [
+        { workspaceId: 'ws_current', status: 'connected', shopifyShopId: '1' },
+        { workspaceId: 'ws_former', status: 'disconnected', shopifyShopId: '1' }, // retained former holder (data kept)
+      ],
+      conflicts: [{ workspaceId: 'ws_other', status: 'connected', shopifyShopId: '2' }],
+    });
+
+    await expect(service.handle(BODY, signedHeaders())).resolves.toEqual({ disconnected: 1 });
+    // Exactly one call, for the current holder's Shopify row. website_tracking / woocommerce / flexype are never named.
+    expect(vi.mocked(integrationService.disconnect).mock.calls).toEqual([['ws_current', 'shopify', '1']]);
+  });
+
+  it('mixed integrations: a workspace that also has website tracking and WooCommerce loses only its Shopify connection', async () => {
+    const { service, integrationService } = makeService({ rows: [{ workspaceId: 'ws_1', status: 'connected', shopifyShopId: '1' }] });
+    await service.handle(BODY, signedHeaders());
+    expect(vi.mocked(integrationService.disconnect).mock.calls.map((call) => call[1])).toEqual(['shopify']);
+    expect(Object.keys(integrationService)).not.toContain('disconnectWebsiteTracking');
+  });
+
   it('resolves by the payload shop id (stable across domain aliases) and never disconnects a same-domain different store', async () => {
     const { service, integrationService } = makeService({ conflicts: [{ workspaceId: 'ws_other', status: 'connected', shopifyShopId: '2' }] });
 

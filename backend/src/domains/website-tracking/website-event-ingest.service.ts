@@ -8,6 +8,7 @@ import { websiteVisitors } from '../../database/schema/website-visitors';
 import { websiteSessions } from '../../database/schema/website-sessions';
 import { websiteEvents } from '../../database/schema/website-events';
 import { ConflictError, RateLimitError, UnauthenticatedError, UnauthorizedError } from '../../common/errors/app-error';
+import { WEBSITE_LOCK_WAIT_MS } from '../../database/lock-wait';
 import { IdempotencyService, INGEST_IDEMPOTENCY_LEASE_MS } from '../../common/idempotency/idempotency.service';
 import { RedisService } from '../../common/rate-limit/redis.service';
 import { StructuredLoggerService } from '../../common/logging/structured-logger.service';
@@ -174,7 +175,7 @@ export class WebsiteEventIngestService {
     // signals carry personal data, so only they pay for the transaction + lock.
     const erased = identity
       ? await this.database.transaction(async (tx) => {
-          await this.erasedIdentifiers.lockShared(tx, workspaceId);
+          await this.erasedIdentifiers.lockShared(tx, workspaceId, WEBSITE_LOCK_WAIT_MS);
           const isBlocked = await this.erasedIdentifiers.findBlocked(tx, workspaceId, [emailIdentifier(identity.email)]);
           const blocked = isBlocked(emailIdentifier(identity.email));
           await insertEvent(tx, blocked ? null : { email: identity.email, verified: identity.verified });

@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { Pool } from 'pg';
 import { ConfigModule } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -69,6 +70,13 @@ describe('DatabaseService — configured', () => {
     const service = await buildService(true);
     expect(service.isConfigured()).toBe(true);
   });
+
+  it('bounds the wait for a pool connection so an exhausted pool fails fast', async () => {
+    const service = await buildService(true);
+    const { pool } = (service as unknown as { connect(): { pool: { options: { connectionTimeoutMillis?: number } } } }).connect();
+    expect(pool.options.connectionTimeoutMillis).toBe(5000);
+    await (service as unknown as { onModuleDestroy(): Promise<void> }).onModuleDestroy();
+  });
 });
 
 describe('DatabaseService.transaction — pool client release', () => {
@@ -124,6 +132,34 @@ describe('DatabaseService.transaction — pool client release', () => {
       }),
     ).rejects.toThrow();
     expect(release).toHaveBeenCalledWith(true);
+  });
+
+  it('pool exhaustion: a waiting transaction fails fast with a connect timeout instead of hanging, and the pool recovers', async () => {
+    class FakeClient extends EventEmitter {
+      connect(callback?: (error?: Error) => void) {
+        if (callback) return callback();
+        return Promise.resolve();
+      }
+      async query() {
+        return { rows: [], rowCount: 0, fields: [] };
+      }
+      end(callback?: () => void) {
+        callback?.();
+        return Promise.resolve();
+      }
+    }
+    const pool = new Pool({ max: 1, connectionTimeoutMillis: 50, Client: FakeClient as never });
+    const service = await buildService(true);
+    Object.assign(service, { pool, db: {} });
+
+    const held = await pool.connect(); // the only connection is busy
+    const started = Date.now();
+    await expect(service.transaction(async () => 'never')).rejects.toThrow(/timeout exceeded when trying to connect/);
+    expect(Date.now() - started).toBeLessThan(2000);
+
+    held.release();
+    await expect(service.transaction(async () => 'ok')).resolves.toBe('ok');
+    await pool.end();
   });
 
   it('survives an error event on the checked-out client and destroys it', async () => {

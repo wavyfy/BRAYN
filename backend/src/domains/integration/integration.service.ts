@@ -63,6 +63,15 @@ import type { IntegrationProvider } from './dto/connect-integration.schema';
 import type { Env } from '../../config/env.schema';
 
 /** Refresh a bit before actual expiry (shopify.dev's own offline-token example refreshes ~60s early) rather than racing a request against the exact cutoff. */
+/**
+ * What `customers/redact` adds to the purge: take the workspace erasure lock, and write block-list rows for the
+ * request's identifiers (plus any extra emails found on the stored customer) — see ShopifyComplianceService.
+ */
+export interface RedactionTombstones {
+  lock(tx: NodePgDatabase): Promise<void>;
+  record(tx: NodePgDatabase, extraEmails: string[]): Promise<void>;
+}
+
 const CREDENTIAL_REFRESH_SKEW_MS = 60_000;
 /** `integrations.credential_renewal_error` values. */
 export const CREDENTIAL_REAUTHORIZATION_REQUIRED = 'reauthorization_required';
@@ -555,8 +564,16 @@ export class IntegrationService {
     integrationId: string,
     externalId: string | undefined,
     orderExternalIds: string[] = [],
+    tombstones?: RedactionTombstones,
   ): Promise<{ found: boolean; canonicalCustomerRemoved: boolean; ordersErased: number }> {
     return this.database.transaction(async (tx) => {
+      // Erasure lock first (before any row lock, same order as CustomerErasureService), then the block-list rows from
+      // the request itself — written even when nothing is found here, so a never-imported or already-removed customer
+      // cannot be created later by a sync or webhook. Same transaction as the deletes: all of it commits or none does.
+      if (tombstones) {
+        await tombstones.lock(tx);
+        await tombstones.record(tx, []);
+      }
       // Shopify's `orders_to_redact`: erased even when the customer row itself is unknown here (e.g. never imported, or
       // already removed), so a redaction never leaves the customer's orders behind.
       const ordersErased = await this.deleteOrdersByExternalId(tx, workspaceId, integrationId, orderExternalIds);
@@ -582,6 +599,8 @@ export class IntegrationService {
       if (!customerRow) {
         return { found: ordersErased > 0, canonicalCustomerRemoved: false, ordersErased };
       }
+      // The stored email can differ from the one in Shopify's request (the customer changed it): block both.
+      if (tombstones && customerRow.email) await tombstones.record(tx, [customerRow.email]);
 
       // Unlinked checkout signals carrying this customer's email/phone, or tied to one of their orders by the provider
       // session id, are the same person's data (linked ones go with the canonical customer below when it is orphaned).

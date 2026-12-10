@@ -7,6 +7,7 @@ import { DatabaseService } from '../../database/database.service';
 import { integrations } from '../../database/schema/integrations';
 import { integrationWebhookEvents } from '../../database/schema/integration-webhook-events';
 import { withRetry } from '../../common/async/retry';
+import { LockBusyError } from '../../database/lock-wait';
 import { createEvent, type DomainEvent } from '../../common/events/domain-event';
 import { EventBus } from '../../common/events/event-bus.service';
 import { StructuredLoggerService } from '../../common/logging/structured-logger.service';
@@ -254,6 +255,9 @@ export class WebhookEventProcessorService implements OnModuleDestroy {
     try {
       await withRetry(() => this.applyResource(claimed.workspaceId, claimed.integrationId, claimed.provider, payload), {
         maxAttempts: IN_ATTEMPT_RETRIES,
+        // A busy erasure lock already waited its bounded time (each wait holds a pooled connection). Do not wait again
+        // in-process: hand the delivery to the durable backoff below, which retries it later without holding anything.
+        shouldRetry: (error) => !(error instanceof LockBusyError),
       });
     } catch (error) {
       await this.fail(claimed, error instanceof Error ? error.message : 'Unknown error');

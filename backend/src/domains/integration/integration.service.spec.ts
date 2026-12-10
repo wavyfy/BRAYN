@@ -971,6 +971,46 @@ describe('IntegrationService', () => {
       expect(tx.deleteCalls).toHaveLength(0);
     });
 
+    it('takes the erasure lock, then writes tombstones, before any delete — in the one transaction — even when the customer is unknown', async () => {
+      const tx = makeTx([[]]); // customerRow lookup -> not found
+      const service = makeService(tx);
+      const order: string[] = [];
+      const tombstones = {
+        lock: vi.fn(async () => void order.push('lock')),
+        record: vi.fn(async (_tx: unknown, emails: string[]) => void order.push(`record:${emails.length}`)),
+      };
+      tx.delete.mockImplementation(((table: unknown) => (order.push('delete'), tx.deleteCalls.push(table), makeChain([]))) as never);
+
+      const result = await service.purgeCommerceCustomer('ws_1', 'int_1', 'shopify_customer_999', [], tombstones);
+
+      expect(result.found).toBe(false);
+      expect(order).toEqual(['lock', 'record:0']);
+    });
+
+    it('also records the stored email of the erased customer row', async () => {
+      const tx = makeTx([
+        [{ id: 'cc_1', canonicalCustomerId: null, email: 'Stored@Example.com', phoneE164: null }],
+        [], // orderRows
+        [{ count: 0 }],
+      ]);
+      const service = makeService(tx);
+      const tombstones = { lock: vi.fn(async () => undefined), record: vi.fn(async () => undefined) };
+
+      await service.purgeCommerceCustomer('ws_1', 'int_1', 'shopify_customer_1', [], tombstones);
+
+      expect(tombstones.record).toHaveBeenCalledWith(expect.anything(), []);
+      expect(tombstones.record).toHaveBeenCalledWith(expect.anything(), ['Stored@Example.com']);
+    });
+
+    it('rolls back (throws) when the tombstone write fails, so nothing is deleted without its block-list rows', async () => {
+      const tx = makeTx([[]]);
+      const service = makeService(tx);
+      const tombstones = { lock: vi.fn(async () => undefined), record: vi.fn(async () => { throw new Error('insert failed'); }) };
+
+      await expect(service.purgeCommerceCustomer('ws_1', 'int_1', 'shopify_customer_1', ['9'], tombstones)).rejects.toThrow('insert failed');
+      expect(tx.deleteCalls).toHaveLength(0);
+    });
+
     it('erases the customer\'s orders/commerce profile and preserves a canonical customer still referenced elsewhere', async () => {
       const tx = makeTx([
         [{ id: 'cc_1', canonicalCustomerId: 'canon_1' }], // customerRow
@@ -1081,7 +1121,7 @@ describe('IntegrationService', () => {
     }
 
     function makeService(tx: ReturnType<typeof makeTx>) {
-      const database = { transaction: vi.fn((fn: (tx: unknown) => unknown) => fn({ select: tx.select, delete: tx.delete, update: tx.update, execute: vi.fn() })) };
+      const database = { transaction: vi.fn((fn: (tx: unknown) => unknown) => fn({ select: tx.select, delete: tx.delete, update: tx.update, execute: vi.fn(async () => ({ rows: [{ setting: '0' }] })) })) };
       return new IntegrationService(database as unknown as DatabaseService, makeConfig(), makeRegistry(), makeImportRunService(), makeReconciliationRunService(), makeEventBus());
     }
 
