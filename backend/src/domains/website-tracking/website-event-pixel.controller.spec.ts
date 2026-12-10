@@ -85,16 +85,35 @@ describe('Shopify pixel route (HTTP)', () => {
     expect(ingestPixel).not.toHaveBeenCalled();
   });
 
-  it('rejects unknown event types, bad ids, an out-of-window timestamp and an over-4KB payload', async () => {
+  it('rejects unknown event types, bad ids, a malformed timestamp and an over-4KB payload', async () => {
     const bad = [
       { ...event, eventType: 'identity_resolved' },
       { ...event, eventId: 'has spaces!' },
-      { ...event, occurredAt: '2001-01-01T00:00:00.000Z' },
-      { ...event, occurredAt: new Date(Date.now() + 3_600_000).toISOString() },
+      { ...event, occurredAt: 'not-a-date' },
       { ...event, payload: { blob: 'y'.repeat(5000) } },
     ];
     for (const body of bad) expect((await post({ ...body, token: TOKEN })).statusCode).toBe(400);
     expect(ingestPixel).not.toHaveBeenCalled();
+  });
+
+  it('rejects an oversized JSON-object body too (application/json is capped like text/plain)', async () => {
+    const res = await post({ ...event, token: TOKEN, payload: { pad: 'x'.repeat(9000) } }, { 'content-type': 'application/json' });
+    expect(res.statusCode).toBe(400);
+    expect(ingestPixel).not.toHaveBeenCalled();
+  });
+
+  it('clock skew: an occurredAt outside the window is dropped (server time is used) instead of losing the event; in-window values are kept', async () => {
+    const future = new Date(Date.now() + 3_600_000).toISOString();
+    const ancient = '2001-01-01T00:00:00.000Z';
+    for (const occurredAt of [future, ancient]) {
+      ingestPixel.mockClear();
+      expect((await post({ ...event, occurredAt, token: TOKEN })).statusCode).toBe(200);
+      expect(ingestPixel).toHaveBeenCalledWith('ws_1', event, expect.anything());
+    }
+    ingestPixel.mockClear();
+    const slightlyAhead = new Date(Date.now() + 60_000).toISOString(); // within the 5-minute tolerance
+    await post({ ...event, occurredAt: slightlyAhead, token: TOKEN });
+    expect(ingestPixel).toHaveBeenCalledWith('ws_1', { ...event, occurredAt: slightlyAhead }, expect.anything());
   });
 
   it('never leaks the token: not in the response body, not in the 401 body, not in any log line', async () => {
