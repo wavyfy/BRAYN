@@ -61,6 +61,10 @@ export const envSchema = z.object({
   // API calls and credential writes). OFF unless explicitly 'true' on that backend: deploying code never enables it.
   // Exactly 'true' | 'false'; anything else fails startup rather than guessing.
   SHOPIFY_CREDENTIAL_KEEPALIVE_ENABLED: z.enum(['true', 'false']).default('false'),
+  // Provisions the BRAYN web pixel (Shopify's own analytics pixel, consent-gated by Shopify) for a shop. OFF unless
+  // exactly 'true': deploying code never changes how any existing merchant is tracked. Needs the pixel extension to be
+  // deployed in the Shopify app and the app's write_pixels / read_customer_events scopes granted on the shop.
+  SHOPIFY_WEB_PIXEL_ENABLED: z.enum(['true', 'false']).default('false'),
 
   // AI provider — OpenAI (locked, doc 02 Pre-Implementation Decisions,
   // doc 12 AI Architecture). Optional, same convention as

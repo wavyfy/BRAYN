@@ -4,6 +4,7 @@ import type { ConfigService } from '@nestjs/config';
 import { ShopifyUninstallService } from './shopify-uninstall.service';
 import type { DatabaseService } from '../../../../database/database.service';
 import type { IntegrationService } from '../../integration.service';
+import type { ShopifyPixelService } from './shopify-pixel.service';
 import type { StructuredLoggerService } from '../../../../common/logging/structured-logger.service';
 import type { Env } from '../../../../config/env.schema';
 
@@ -39,11 +40,13 @@ function makeService(
     resolveShopHolders: vi.fn(async () => ({ holders: rows, conflicts: options.conflicts ?? [] })),
   } as unknown as IntegrationService;
   const logger = { event: vi.fn() } as unknown as StructuredLoggerService;
+  const pixel = { revokeForWorkspace: vi.fn(async () => undefined) };
 
   return {
-    service: new ShopifyUninstallService(config, { client } as unknown as DatabaseService, integrationService, logger),
+    service: new ShopifyUninstallService(config, { client } as unknown as DatabaseService, integrationService, logger, pixel as unknown as ShopifyPixelService),
     client,
     integrationService,
+    pixel,
   };
 }
 
@@ -53,6 +56,48 @@ describe('ShopifyUninstallService', () => {
 
     await expect(service.handle(BODY, signedHeaders())).resolves.toEqual({ disconnected: 1 });
     expect(integrationService.disconnect).toHaveBeenCalledWith('ws_1', 'shopify', '1');
+  });
+
+  it('revokes the app pixel only of live rows this installation owns: never a retained former holder or another store', async () => {
+    const { service, pixel } = makeService({
+      rows: [
+        { workspaceId: 'ws_1', status: 'connected', shopifyShopId: '1' },
+        { workspaceId: 'ws_2', status: 'disconnected', shopifyShopId: '1' },
+      ],
+      conflicts: [{ workspaceId: 'ws_other', status: 'connected', shopifyShopId: '2' }],
+    });
+
+    await service.handle(BODY, signedHeaders());
+
+    expect(pixel.revokeForWorkspace.mock.calls).toEqual([['ws_1']]);
+  });
+
+  it('revokes before it disconnects, and a failed revoke leaves the row live so Shopify retries', async () => {
+    const { service, pixel, integrationService } = makeService();
+    const order: string[] = [];
+    pixel.revokeForWorkspace.mockImplementationOnce(async () => {
+      order.push('revoke');
+      return undefined;
+    });
+    (integrationService.disconnect as ReturnType<typeof vi.fn>).mockImplementationOnce(async () => {
+      order.push('disconnect');
+      return {};
+    });
+    await service.handle(BODY, signedHeaders());
+    expect(order).toEqual(['revoke', 'disconnect']);
+
+    pixel.revokeForWorkspace.mockRejectedValueOnce(new Error('db down'));
+    (integrationService.disconnect as ReturnType<typeof vi.fn>).mockClear();
+    await expect(service.handle(BODY, signedHeaders())).rejects.toThrow('db down');
+    expect(integrationService.disconnect).not.toHaveBeenCalled();
+  });
+
+  it('a repeated uninstall revokes nothing: the rows are already disconnected', async () => {
+    const { service, pixel } = makeService({ rows: [{ workspaceId: 'ws_1', status: 'disconnected', shopifyShopId: '1' }] });
+
+    await service.handle(BODY, signedHeaders());
+
+    expect(pixel.revokeForWorkspace).not.toHaveBeenCalled();
   });
 
   it('disconnects every workspace connected to that shop (one app token per shop, now revoked for all)', async () => {

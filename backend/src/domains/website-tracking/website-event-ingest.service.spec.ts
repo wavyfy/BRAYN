@@ -135,6 +135,120 @@ describe('WebsiteEventIngestService', () => {
     expect(client.insert).toHaveBeenCalledTimes(3);
   });
 
+  describe('Shopify pixel channel', () => {
+    const PIXEL_TOKEN = 'pixel_token_for_ws_1';
+    const PIXEL_CREDENTIALS = { ...STORED_CREDENTIALS, trackingMode: 'pixel', pixelToken: PIXEL_TOKEN };
+    const pixelCtx = { pixelToken: PIXEL_TOKEN, ip: '203.0.113.7' };
+
+    it('accepts an event with the right token without any Origin, stamps source, and never uses the identity secret', async () => {
+      const { service, idempotency, client } = makeDeps({ credentials: PIXEL_CREDENTIALS });
+
+      await expect(service.ingestPixel('ws_1', { ...baseInput, eventType: 'product_view', payload: { productId: 'p1' } }, pixelCtx)).resolves.toEqual({ status: 'accepted' });
+
+      expect(idempotency.complete).toHaveBeenCalledWith('website-event:ws_1:px_evt_1');
+      expect(client.insert).toHaveBeenCalledTimes(3);
+    });
+
+    it('keeps pixel visitors, sessions and event ids in their own px_ namespace so a public token cannot attach events to a customer-linked legacy visitor', async () => {
+      const { service, eventInsertChain, idempotency } = makeDeps({ credentials: PIXEL_CREDENTIALS });
+      await service.ingestPixel('ws_1', baseInput, pixelCtx);
+      const stored = (eventInsertChain.values as ReturnType<typeof vi.fn>).mock.calls[0]![0] as Record<string, unknown>;
+      expect(JSON.stringify(stored)).not.toContain(`"${baseInput.visitorId}"`);
+      expect(idempotency.reserve).toHaveBeenCalledWith(`website-event:ws_1:px_${baseInput.eventId}`, expect.anything());
+    });
+
+    it('stamps source: shopify_pixel on the stored payload', async () => {
+      const { service, eventInsertChain } = makeDeps({ credentials: PIXEL_CREDENTIALS });
+      await service.ingestPixel('ws_1', { ...baseInput, payload: { url: 'https://shop.test/' } }, pixelCtx);
+      const stored = (eventInsertChain.values as ReturnType<typeof vi.fn>).mock.calls[0]![0] as { payload: Record<string, unknown> };
+      expect(stored.payload).toEqual({ url: 'https://shop.test/', source: 'shopify_pixel', authenticity: 'unverified_public_token' });
+    });
+
+    it('F2: the STORED payload is allowlisted and sanitized — no query strings, search terms, checkout tokens, emails or spoofed stamps', async () => {
+      const { service, eventInsertChain } = makeDeps({ credentials: PIXEL_CREDENTIALS });
+      await service.ingestPixel(
+        'ws_1',
+        {
+          ...baseInput,
+          payload: { url: 'https://shop.test/checkouts/cn/SECRET?key=k#x', title: 'Order for Jane', query: 'jane@example.com', email: 'jane@example.com', source: 'spoofed', authenticity: 'verified' },
+        },
+        pixelCtx,
+      );
+      const stored = (eventInsertChain.values as ReturnType<typeof vi.fn>).mock.calls[0]![0] as { payload: Record<string, unknown> };
+      expect(stored.payload).toEqual({ url: 'https://shop.test/checkouts/[redacted]', source: 'shopify_pixel', authenticity: 'unverified_public_token' });
+      const text = JSON.stringify(stored);
+      for (const secret of ['SECRET', 'jane', 'key=k']) expect(text).not.toContain(secret);
+    });
+
+    it.each([
+      ['no token', { pixelToken: null, ip: '1.1.1.1' }],
+      ['a wrong token', { pixelToken: 'nope', ip: '1.1.1.1' }],
+      ['the manual write key instead of the pixel token', { pixelToken: VALID_KEY, ip: '1.1.1.1' }],
+    ])('rejects %s with a uniform 401 and persists nothing', async (_name, ctx) => {
+      const { service, client, idempotency } = makeDeps({ credentials: PIXEL_CREDENTIALS });
+      await expect(service.ingestPixel('ws_1', baseInput, ctx)).rejects.toMatchObject({ code: 'UNAUTHENTICATED' });
+      expect(client.insert).not.toHaveBeenCalled();
+      expect(idempotency.reserve).not.toHaveBeenCalled();
+    });
+
+    it('rejects when the workspace is not in pixel mode (a token left over from a failed or revoked activation)', async () => {
+      const { service } = makeDeps({ credentials: { ...PIXEL_CREDENTIALS, trackingMode: 'legacy' } });
+      await expect(service.ingestPixel('ws_1', baseInput, pixelCtx)).rejects.toMatchObject({ code: 'UNAUTHENTICATED' });
+    });
+
+    it('rejects when the token was revoked (uninstall / deactivate clear it) or the integration is disconnected', async () => {
+      const revoked = makeDeps({ credentials: STORED_CREDENTIALS });
+      await expect(revoked.service.ingestPixel('ws_1', baseInput, pixelCtx)).rejects.toMatchObject({ code: 'UNAUTHENTICATED' });
+      const disconnected = makeDeps({ select: [[{ id: 'int_1', status: 'disconnected' }]], credentials: PIXEL_CREDENTIALS });
+      await expect(disconnected.service.ingestPixel('ws_1', baseInput, pixelCtx)).rejects.toMatchObject({ code: 'UNAUTHENTICATED' });
+    });
+
+    it('never accepts an identity_signal from the pixel — origin proves nothing there, so identity needs the signed SDK path', async () => {
+      const { service, client } = makeDeps({ credentials: PIXEL_CREDENTIALS });
+      await expect(
+        service.ingestPixel('ws_1', { ...baseInput, eventType: 'identity_signal', payload: { email: 'a@b.com', signature: sign('a@b.com') } }, pixelCtx),
+      ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+      expect(client.insert).not.toHaveBeenCalled();
+    });
+
+    it('is tenant-scoped: another workspace’s credentials never validate this workspace’s token', async () => {
+      const { service, integrationService } = makeDeps({ credentials: PIXEL_CREDENTIALS });
+      await service.ingestPixel('ws_1', baseInput, pixelCtx);
+      expect(integrationService.getCredentials).toHaveBeenCalledWith('ws_1', 'website_tracking');
+    });
+
+    it('de-duplicates a replayed Shopify event id', async () => {
+      const { service, client } = makeDeps({ credentials: PIXEL_CREDENTIALS, reserve: false });
+      await expect(service.ingestPixel('ws_1', baseInput, pixelCtx)).resolves.toEqual({ status: 'duplicate' });
+      expect(client.insert).not.toHaveBeenCalled();
+    });
+
+    it('is rate limited per IP and per workspace like the SDK path', async () => {
+      const { service } = makeDeps({ credentials: PIXEL_CREDENTIALS, increment: async () => 100_000 });
+      await expect(service.ingestPixel('ws_1', baseInput, pixelCtx)).rejects.toMatchObject({ code: 'RATE_LIMITED' });
+    });
+  });
+
+  describe('legacy snippet transition', () => {
+    it('keeps accepting the manual snippet until the merchant activates the pixel (existing merchants undisturbed)', async () => {
+      const { service } = makeDeps({ credentials: { ...STORED_CREDENTIALS, trackingMode: 'legacy' } });
+      await expect(service.ingest('ws_1', baseInput, CTX)).resolves.toEqual({ status: 'accepted' });
+    });
+
+    it('once the pixel is active, a still-installed snippet is acknowledged but ignored (no duplicate events, no console errors)', async () => {
+      const { service, client, idempotency } = makeDeps({ credentials: { ...STORED_CREDENTIALS, trackingMode: 'pixel', pixelToken: 't' } });
+      await expect(service.ingest('ws_1', baseInput, CTX)).resolves.toEqual({ status: 'paused' });
+      expect(client.insert).not.toHaveBeenCalled();
+      expect(idempotency.reserve).not.toHaveBeenCalled();
+    });
+
+    it('a paused snippet still has to authenticate: a wrong key or origin is rejected, not told the workspace uses the pixel', async () => {
+      const paused = { credentials: { ...STORED_CREDENTIALS, trackingMode: 'pixel', pixelToken: 't' } };
+      await expect(makeDeps(paused).service.ingest('ws_1', baseInput, { ...CTX, writeKey: 'wrong' })).rejects.toMatchObject({ code: 'UNAUTHENTICATED' });
+      await expect(makeDeps(paused).service.ingest('ws_1', baseInput, { ...CTX, origin: 'https://evil.example' })).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+    });
+  });
+
   describe('failure → retry', () => {
     const identityInput: IngestWebsiteEventInput = {
       ...baseInput,
