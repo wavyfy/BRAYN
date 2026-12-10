@@ -101,8 +101,9 @@ export class ShopifyPixelService {
         return null;
       }
       if (result) {
-        const { pixelError: _cleared, ...rest } = current;
-        return { ...rest, trackingMode: 'pixel', pixelId: result.id, pixelStatus: 'active', pixelProvisionedAt: new Date().toISOString() };
+        const next: Record<string, string> = { ...current, trackingMode: 'pixel', pixelId: result.id, pixelStatus: 'active', pixelProvisionedAt: new Date().toISOString() };
+        delete next.pixelError;
+        return next;
       }
       // Failure: record it only. Mode is untouched, and a token that was only staged is dropped so a retry starts clean.
       const next: Record<string, string> = { ...current, pixelStatus: 'failed', pixelError: failure ?? 'shopify_error' };

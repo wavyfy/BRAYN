@@ -18,3 +18,7 @@ pnpm exec vitest run --root ../extensions/brayn-web-pixel
 ```
 
 The pure mapping/consent logic is in `src/core.ts`; `src/index.ts` is only the Shopify `register` wiring.
+
+## What is sent (privacy)
+
+Page URLs and referrers are reduced to origin + path: no query string, fragment or credentials, and checkout / order / account / cart-token path tails are replaced by `[redacted]` (the page title is dropped there too). Search terms are never sent, only the result count. The server re-applies the same rules to an allowlist of fields, so a modified client cannot store more.

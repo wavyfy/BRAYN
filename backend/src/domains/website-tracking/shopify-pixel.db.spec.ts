@@ -10,6 +10,7 @@ import { websiteVisitors } from '../../database/schema/website-visitors';
 import { websiteSessions } from '../../database/schema/website-sessions';
 import { websiteEvents } from '../../database/schema/website-events';
 import { IntegrationService } from '../integration/integration.service';
+import { IntegrationController } from '../integration/integration.controller';
 import { ShopifyAdapter } from '../integration/providers/shopify/shopify.adapter';
 import { ShopifyPixelService } from '../integration/providers/shopify/shopify-pixel.service';
 import { WebsiteTrackingKeyService } from './website-tracking-key.service';
@@ -32,6 +33,7 @@ describe('Shopify pixel channel (real DB, mocked Shopify)', { timeout: 120_000 }
 
   const a = randomUUID();
   const b = randomUUID();
+  const c = randomUUID();
   const ip = '127.0.0.1';
   const event = (overrides: Partial<IngestWebsiteEventInput> = {}): IngestWebsiteEventInput => ({
     visitorId: 'pixel-visitor',
@@ -55,7 +57,7 @@ describe('Shopify pixel channel (real DB, mocked Shopify)', { timeout: 120_000 }
     integrationService = moduleRef.get(IntegrationService);
     adapter = moduleRef.get(ShopifyAdapter);
 
-    for (const [id, shop] of [[a, 'a-store.myshopify.com'], [b, 'b-store.myshopify.com']] as const) {
+    for (const [id, shop] of [[a, 'a-store.myshopify.com'], [b, 'b-store.myshopify.com'], [c, 'c-store.myshopify.com']] as const) {
       await db.client.insert(workspaces).values({ id, name: 'Shopify Pixel Test Workspace' });
       await integrationService.connect(id, 'shopify');
       await integrationService.setCredentials(id, 'shopify', { shopDomain: shop, accessToken: `tok-${shop}` });
@@ -66,7 +68,7 @@ describe('Shopify pixel channel (real DB, mocked Shopify)', { timeout: 120_000 }
     delete process.env.SHOPIFY_WEB_PIXEL_ENABLED;
     vi.restoreAllMocks();
     if (!db?.isConfigured()) return;
-    const ids = [a, b];
+    const ids = [a, b, c];
     await db.client.delete(websiteEvents).where(inArray(websiteEvents.workspaceId, ids));
     await db.client.delete(websiteSessions).where(inArray(websiteSessions.workspaceId, ids));
     await db.client.delete(websiteVisitors).where(inArray(websiteVisitors.workspaceId, ids));
@@ -158,5 +160,138 @@ describe('Shopify pixel channel (real DB, mocked Shopify)', { timeout: 120_000 }
     await pixel.activate(a);
     expect(await token(a)).toBe(first);
     expect(upsert.mock.calls.at(-1)![2]).toBe('gid://shopify/WebPixel/2');
+  });
+
+  describe('review corrections (workspace c): atomic credential updates, disconnect, privacy, interrupted transitions', () => {
+    const deferred = () => {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      return { gate, release };
+    };
+    const creds = async () => (await integrationService.getCredentials(c, 'website_tracking')) as Record<string, string>;
+    // Spies accumulate calls across tests: wait for a call made AFTER this point.
+    const waitForCall = async (spy: { mock: { calls: unknown[] }; mockClear: () => unknown }) => {
+      for (let i = 0; i < 200 && spy.mock.calls.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+    };
+
+    it('F1: a write-key rotation that lands while Shopify is being called survives the activation commit', async () => {
+      await integrationService.connect(c, 'website_tracking');
+      await keys.generate(c);
+      await keys.setAllowedOrigins(c, ['https://c-shop.example']);
+      const d = deferred();
+      const upsert = vi.spyOn(adapter, 'upsertWebPixel').mockImplementationOnce(async () => {
+        await d.gate;
+        return { id: 'gid://shopify/WebPixel/C1' };
+      });
+      upsert.mockClear();
+      const activation = pixel.activate(c);
+      await waitForCall(upsert);
+      const rotated = (await keys.generate(c)).writeKey;
+      d.release();
+      await activation;
+
+      expect(await creds()).toMatchObject({ writeKey: rotated, allowedOrigins: '["https://c-shop.example"]', trackingMode: 'pixel', pixelStatus: 'active' });
+    });
+
+    it('F1: a revoke (uninstall) that lands while Shopify is being called is never overwritten; the new pixel is removed', async () => {
+      await pixel.revokeForWorkspace(c);
+      const d = deferred();
+      const upsert = vi.spyOn(adapter, 'upsertWebPixel').mockImplementationOnce(async () => {
+        await d.gate;
+        return { id: 'gid://shopify/WebPixel/C2' };
+      });
+      const del = vi.spyOn(adapter, 'deleteWebPixel').mockResolvedValue(undefined);
+      upsert.mockClear();
+      const activation = pixel.activate(c);
+      await waitForCall(upsert);
+      const staged = (await creds()).pixelToken;
+      await pixel.revokeForWorkspace(c);
+      d.release();
+      await activation;
+
+      const after = await creds();
+      expect(after.pixelToken).toBeUndefined();
+      expect(after.trackingMode).toBeUndefined();
+      expect(del).toHaveBeenCalledWith(expect.anything(), 'gid://shopify/WebPixel/C2');
+      await expect(ingest.ingestPixel(c, event(), { pixelToken: staged, ip })).rejects.toMatchObject({ code: 'UNAUTHENTICATED' });
+    });
+
+    it('F1: concurrent rotations, activations and revokes never corrupt or lose the credential blob', async () => {
+      vi.spyOn(adapter, 'upsertWebPixel').mockResolvedValue({ id: 'gid://shopify/WebPixel/C3' });
+      vi.spyOn(adapter, 'deleteWebPixel').mockResolvedValue(undefined);
+      await pixel.revokeForWorkspace(c);
+      const generated: string[] = [];
+      const rotate = async () => void generated.push((await keys.generate(c)).writeKey);
+      await Promise.all([pixel.activate(c), rotate(), rotate(), pixel.revokeForWorkspace(c), rotate(), pixel.activate(c), rotate(), pixel.revokeForWorkspace(c), rotate()]);
+
+      const final = await creds();
+      expect(generated).toContain(final.writeKey); // the surviving key is one a rotation produced, never a stale pre-read copy
+      expect(final.allowedOrigins).toBe('["https://c-shop.example"]');
+      if (final.trackingMode === 'pixel') expect(final.pixelToken && final.pixelId).toBeTruthy(); // never half a pixel
+      else expect(final.pixelToken).toBeUndefined();
+    });
+
+    it('manual Shopify disconnect (the controller path) revokes the pixel token: a captured token is unusable afterwards', async () => {
+      vi.spyOn(adapter, 'upsertWebPixel').mockResolvedValue({ id: 'gid://shopify/WebPixel/C4' });
+      const del = vi.spyOn(adapter, 'deleteWebPixel').mockResolvedValue(undefined);
+      await pixel.activate(c);
+      const live = await token(c);
+      await expect(ingest.ingestPixel(c, event(), { pixelToken: live, ip })).resolves.toMatchObject({ status: 'accepted' });
+
+      await moduleRef.get(IntegrationController).disconnect(c, 'shopify');
+
+      await expect(ingest.ingestPixel(c, event(), { pixelToken: live, ip })).rejects.toMatchObject({ code: 'UNAUTHENTICATED' });
+      expect((await creds()).pixelToken).toBeUndefined();
+      expect(del).toHaveBeenCalledWith(expect.objectContaining({ shopDomain: 'c-store.myshopify.com' }), 'gid://shopify/WebPixel/C4');
+      // Reconnect for the remaining tests.
+      await integrationService.connect(c, 'shopify');
+      await integrationService.setCredentials(c, 'shopify', { shopDomain: 'c-store.myshopify.com', accessToken: 'tok-c' });
+    });
+
+    it('legacy -> pixel: a failed activation keeps the snippet live; an interrupted commit converges on retry; duplicates stay deduped', async () => {
+      await pixel.revokeForWorkspace(c);
+      const { writeKey } = await keys.generate(c);
+      const legacyEvent = () => ingest.ingest(c, event(), { writeKey, origin: 'https://c-shop.example', ip });
+
+      vi.spyOn(adapter, 'upsertWebPixel').mockRejectedValueOnce(new Error('Could not reach Shopify'));
+      await expect(pixel.activate(c)).resolves.toMatchObject({ mode: 'legacy', status: 'failed' });
+      await expect(legacyEvent()).resolves.toMatchObject({ status: 'accepted' });
+
+      // Interrupted: Shopify succeeds, the commit write fails. Snippet must still be the active channel.
+      vi.spyOn(adapter, 'upsertWebPixel').mockResolvedValue({ id: 'gid://shopify/WebPixel/C5' });
+      const real = integrationService.updateWebsiteTrackingCredentials.bind(integrationService);
+      const spy = vi.spyOn(integrationService, 'updateWebsiteTrackingCredentials');
+      spy.mockImplementationOnce(real).mockRejectedValueOnce(new Error('connection reset')); // stage ok, commit fails
+      await expect(pixel.activate(c)).rejects.toThrow('connection reset');
+      await expect(legacyEvent()).resolves.toMatchObject({ status: 'accepted' });
+      spy.mockRestore();
+
+      await expect(pixel.activate(c)).resolves.toMatchObject({ mode: 'pixel', status: 'active' });
+      await expect(legacyEvent()).resolves.toMatchObject({ status: 'paused' });
+      const e = event({ eventId: `dup-${randomUUID()}` });
+      const live = await token(c);
+      await ingest.ingestPixel(c, e, { pixelToken: live, ip });
+      const rows = await eventCount(c);
+      await expect(ingest.ingestPixel(c, e, { pixelToken: live, ip })).resolves.toMatchObject({ status: 'duplicate' });
+      expect(await eventCount(c)).toBe(rows);
+    });
+
+    it('F2: the stored row holds no query string, fragment, search term, checkout token or e-mail', async () => {
+      const live = await token(c);
+      const id = `priv-${randomUUID()}`;
+      await ingest.ingestPixel(
+        c,
+        event({
+          eventId: id,
+          payload: { url: 'https://c-shop.example/checkouts/cn/CHECKOUTSECRET/en?key=KEYSECRET#frag', referrer: 'https://g.test/?q=REFSECRET', query: 'jane@example.com', email: 'jane@example.com', title: 'Jane order' },
+        }),
+        { pixelToken: live, ip },
+      );
+      const rows = await db.client.select().from(websiteEvents).where(and(eq(websiteEvents.workspaceId, c), eq(websiteEvents.eventId, `px_${id}`)));
+      expect(rows).toHaveLength(1);
+      const text = JSON.stringify(rows[0]!.payload);
+      for (const secret of ['CHECKOUTSECRET', 'KEYSECRET', 'REFSECRET', 'jane', 'frag']) expect(text).not.toContain(secret);
+      expect(rows[0]!.payload).toMatchObject({ url: 'https://c-shop.example/checkouts/[redacted]', source: 'shopify_pixel' });
+    });
   });
 });

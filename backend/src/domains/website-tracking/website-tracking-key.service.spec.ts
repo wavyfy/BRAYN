@@ -12,7 +12,7 @@ function makeDb(rows: unknown[]) {
 }
 
 function makeIntegrationService(existing: Record<string, string> | null = null) {
-  const setCredentials = vi.fn(async (..._args: unknown[]) => undefined);
+  const setCredentials = vi.fn<(workspaceId: string, provider: string, credentials: Record<string, string>) => Promise<void>>(async () => undefined);
   return {
     getCredentials: vi.fn(async () => existing),
     setCredentials,
