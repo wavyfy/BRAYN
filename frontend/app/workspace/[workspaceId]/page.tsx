@@ -4,7 +4,7 @@ import { ImportantPendingActions, type NotificationsPage } from './important-pen
 import { OnboardingChecklist } from './onboarding-checklist';
 import { NeedsAttention } from './needs-attention';
 import { BriefingBand } from './briefing-band';
-import { formatAmount, AMOUNT_UNIT_NOTE } from '@/lib/money';
+import { formatMoney, AMOUNT_UNIT_NOTE } from '@/lib/money';
 import { integrationStatusSummary } from '@/lib/dashboard-insights';
 import {
   deriveOnboarding,
@@ -146,6 +146,7 @@ export default async function WorkspacePage(props: { params: Promise<{ workspace
     <main>
       <PageHeader
         title="Dashboard"
+       
         description={workspace.name}
         actions={
           showCustomerLinks && (
@@ -166,7 +167,7 @@ export default async function WorkspacePage(props: { params: Promise<{ workspace
           <MetricStrip className="sm:grid-cols-2 lg:grid-cols-4">
             <Metric label="Customers" value={dashboard.customersCount} />
             <Metric label="Orders" value={dashboard.commerce.ordersCount} />
-            <Metric label="Order value" value={formatAmount(dashboard.commerce.totalSpent)} hint="Currency not recorded" />
+            <Metric label="Order value" value={formatMoney(dashboard.commerce.totalSpent)} />
             <Metric label="Active recommendations" value={dashboard.activeRecommendationsCount} />
           </MetricStrip>
           <p className="mt-2 text-xs text-muted-foreground">{AMOUNT_UNIT_NOTE}</p>

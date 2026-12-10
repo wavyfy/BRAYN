@@ -145,7 +145,7 @@ export function AskBraynCard({
             />
             <div className="flex items-center justify-between gap-3 px-3 pb-2.5">
               <p className="text-xs text-muted-foreground">Ctrl/⌘ + Enter to ask</p>
-              <Button type="submit" size="sm" disabled={pending}>
+              <Button type="submit" size="sm" loading={pending}>
                 {pending ? 'Analyzing…' : 'Ask BRAYN'}
               </Button>
             </div>
@@ -163,7 +163,7 @@ export function AskBraynCard({
                   setQuestion(example);
                   questionRef.current?.focus();
                 }}
-                className="cursor-pointer rounded-lg border border-border px-2.5 py-1 text-left text-xs text-foreground/75 transition-colors hover:border-border-strong hover:bg-subtle hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                className="cursor-pointer rounded-lg border border-border px-2.5 py-1 text-left text-xs text-foreground/75 transition duration-150 hover:border-accent/40 hover:bg-accent-soft hover:text-foreground active:translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus max-md:min-h-11"
               >
                 {example}
               </button>

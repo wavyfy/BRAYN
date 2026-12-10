@@ -1,5 +1,5 @@
 import { SignalBand, SignalEyebrow, signalActionClass } from '@/components/ui/signal-band';
-import { formatAmount } from '@/lib/money';
+import { formatMoney } from '@/lib/money';
 import { opportunityTypeLabel, type Recommendation, type RevenueOpportunity } from './revenue-opportunities';
 
 const priorityRank = { critical: 0, high: 1, medium: 2, low: 3 } as const;
@@ -26,7 +26,7 @@ export function NextBestAction({
       <p className="mt-3 font-display text-[22px] font-normal leading-8 [overflow-wrap:anywhere]">{text}</p>
       <p className="mt-3 text-[13px] leading-5 text-ink-muted">
         {opportunityTypeLabel(top.type)} · <span className="capitalize">{top.priority}</span> priority · {Math.round(top.confidence)}% confidence
-        {top.estimatedRevenue ? ` · est. revenue ${formatAmount(top.estimatedRevenue)} (currency not recorded)` : ''}
+        {top.estimatedRevenue ? ` · est. revenue ${formatMoney(top.estimatedRevenue)}` : ''}
       </p>
       <a href="#opportunities" className={`${signalActionClass} mt-4`}>
         See all opportunities

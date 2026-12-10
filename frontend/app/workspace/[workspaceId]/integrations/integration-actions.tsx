@@ -6,6 +6,7 @@ import { disconnectIntegration, startIntegrationImport } from '@/app/actions';
 import { Button } from '@/components/ui/button';
 import { useConfirm } from '@/components/ui/dialog';
 import { ErrorText } from '@/components/ui/alert';
+import { RefreshIcon } from '@/components/ui/icons';
 import { cn } from '@/lib/utils';
 
 export type ImportRun = {
@@ -128,9 +129,11 @@ export function IntegrationActions({
       <div className="flex flex-wrap gap-2">
         <Button
           size="sm"
+          loading={importRunning}
           disabled={pending || importRunning || status === 'syncing'}
           onClick={() => run(() => startIntegrationImport(workspaceId, provider), 'Could not start the import.')}
         >
+          {!importRunning && <RefreshIcon />}
           {importRunning ? 'Import running…' : 'Start import'}
         </Button>
         <Button

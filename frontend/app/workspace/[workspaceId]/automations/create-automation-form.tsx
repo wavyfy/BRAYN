@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createAutomation } from '@/app/actions';
 import { Button } from '@/components/ui/button';
+import { PlusIcon } from '@/components/ui/icons';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -128,10 +129,10 @@ export function CreateAutomationForm({ workspaceId }: { workspaceId: string }) {
 
           <div className="flex flex-wrap gap-6">
             <div className="space-y-1.5">
-              <Label>Priority</Label>
-              <div className="flex flex-wrap gap-3">
+              <Label id="automation-priority-label">Priority</Label>
+              <div role="group" aria-labelledby="automation-priority-label" className="flex flex-wrap gap-x-3 gap-y-1">
                 {PRIORITIES.map((priority) => (
-                  <label key={priority} className="flex items-center gap-1.5 text-sm capitalize text-foreground/80">
+                  <label key={priority} className="flex cursor-pointer items-center gap-1.5 text-sm capitalize text-foreground/80 max-md:min-h-11">
                     <Checkbox checked={priorityIn.includes(priority)} onChange={() => setPriorityIn((prev) => toggle(prev, priority))} />
                     {priority}
                   </label>
@@ -139,10 +140,10 @@ export function CreateAutomationForm({ workspaceId }: { workspaceId: string }) {
               </div>
             </div>
             <div className="space-y-1.5">
-              <Label>Opportunity type</Label>
-              <div className="flex flex-wrap gap-3">
+              <Label id="automation-type-label">Opportunity type</Label>
+              <div role="group" aria-labelledby="automation-type-label" className="flex flex-wrap gap-x-3 gap-y-1">
                 {TYPES.map((type) => (
-                  <label key={type} className="flex items-center gap-1.5 text-sm capitalize text-foreground/80">
+                  <label key={type} className="flex cursor-pointer items-center gap-1.5 text-sm capitalize text-foreground/80 max-md:min-h-11">
                     <Checkbox checked={typeIn.includes(type)} onChange={() => setTypeIn((prev) => toggle(prev, type))} />
                     {type.replace('_', ' ')}
                   </label>
@@ -157,7 +158,8 @@ export function CreateAutomationForm({ workspaceId }: { workspaceId: string }) {
         </p>
       )}
 
-      <Button type="submit" disabled={pending}>
+      <Button type="submit" loading={pending}>
+        {!pending && <PlusIcon />}
         {pending ? 'Adding…' : 'Add automation'}
       </Button>
       {error && <ErrorText>{error}</ErrorText>}

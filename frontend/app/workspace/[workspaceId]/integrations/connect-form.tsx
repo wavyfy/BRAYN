@@ -54,7 +54,7 @@ export function ConnectForm({ workspaceId, provider, providerLabel, fields }: { 
           />
         </div>
       ))}
-      <Button type="submit" disabled={pending}>
+      <Button type="submit" loading={pending}>
         {pending ? 'Connecting…' : 'Connect'}
       </Button>
       {error && <ErrorText>{error}</ErrorText>}

@@ -47,6 +47,10 @@ describe.each(['light', 'dark'] as const)('%s theme contrast', (theme) => {
     for (const surface of on) expect(contrast(rgb(theme, text), rgb(theme, surface)), `${text} on ${surface}`).toBeGreaterThanOrEqual(4.5);
   });
 
+  it('foreground, muted and accent text reach 4.5:1 on the accent-soft selected/hover surface', () => {
+    for (const text of ['foreground', 'muted-foreground', 'accent']) expect(contrast(rgb(theme, text), rgb(theme, 'accent-soft')), text).toBeGreaterThanOrEqual(4.5);
+  });
+
   it('ink-foreground and ink-muted text reach 4.5:1 on the ink surface', () => {
     for (const text of ['ink-foreground', 'ink-muted']) expect(contrast(rgb(theme, text), rgb(theme, 'ink')), text).toBeGreaterThanOrEqual(4.5);
   });
@@ -59,8 +63,11 @@ describe.each(['light', 'dark'] as const)('%s theme contrast', (theme) => {
   });
 
   it.each(['success', 'warning', 'danger', 'info', 'accent'])('%s badge text reaches 4.5:1 on its own tint', (tone) => {
-    const fill = blend(rgb(theme, tone), 0.08, rgb(theme, 'surface'));
-    expect(contrast(rgb(theme, tone), fill)).toBeGreaterThanOrEqual(4.5);
+    // Badges sit on cards and on the bare page canvas (e.g. the AI Actions header), so check both backgrounds.
+    for (const ground of ['surface', 'canvas']) {
+      const fill = blend(rgb(theme, tone), 0.08, rgb(theme, ground));
+      expect(contrast(rgb(theme, tone), fill), `${tone} on ${ground}`).toBeGreaterThanOrEqual(4.5);
+    }
   });
 
   it.each(['primary', 'accent'])('text on a %s fill reaches 4.5:1, including button hover', (fill) => {

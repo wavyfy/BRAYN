@@ -2,7 +2,7 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { PriorityBadge, type Priority } from '@/components/ui/priority-badge';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { cn } from '@/lib/utils';
-import { formatAmount } from '@/lib/money';
+import { formatMoney } from '@/lib/money';
 import { DismissRecommendationButton } from './dismiss-recommendation-button';
 
 export type RevenueOpportunity = {
@@ -113,9 +113,9 @@ function OpportunityRow({
         {opportunity.estimatedRevenue !== null && (
           <div className="shrink-0 text-right">
             <p className="text-lg font-semibold leading-tight tracking-tight tabular-nums text-foreground">
-              {formatAmount(opportunity.estimatedRevenue)}
+              {formatMoney(opportunity.estimatedRevenue)}
             </p>
-            <p className="text-xs text-muted-foreground">Est. revenue, no currency</p>
+            <p className="text-xs text-muted-foreground">Est. revenue</p>
           </div>
         )}
       </div>

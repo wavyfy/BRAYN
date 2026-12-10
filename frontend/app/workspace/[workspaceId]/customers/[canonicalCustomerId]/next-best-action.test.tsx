@@ -29,7 +29,7 @@ describe('NextBestAction', () => {
     );
     expect(screen.getByText('Offer a VIP perk.')).toBeTruthy();
     expect(screen.getByText(/VIP recognition/)).toBeTruthy();
-    expect(screen.getByText(/est\. revenue 1,200.50 \(currency not recorded\)/)).toBeTruthy();
+    expect(screen.getByText(/est. revenue ₹1,200.50/)).toBeTruthy();
     expect(screen.getByRole('link', { name: 'See all opportunities' }).getAttribute('href')).toBe('#opportunities');
   });
 

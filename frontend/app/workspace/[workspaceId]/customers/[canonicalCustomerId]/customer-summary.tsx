@@ -18,7 +18,7 @@ export function RefreshSummaryButton({ workspaceId, canonicalCustomerId, hasSumm
 
   return (
     <div className="flex flex-col items-end gap-2">
-      <Button size="sm" variant="secondary" disabled={pending} onClick={() => run(() => generateCustomerSummary(workspaceId, canonicalCustomerId))}>
+      <Button size="sm" variant="secondary" loading={pending} onClick={() => run(() => generateCustomerSummary(workspaceId, canonicalCustomerId))}>
         {pending ? 'Generating…' : hasSummary ? 'Refresh' : 'Generate'}
       </Button>
       {error && <ErrorText>{error}</ErrorText>}

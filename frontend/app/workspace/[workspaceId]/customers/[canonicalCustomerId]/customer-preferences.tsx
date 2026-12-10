@@ -105,7 +105,7 @@ function PreferenceItem({ workspaceId, canonicalCustomerId, preference }: { work
                 <Button size="sm" variant="ghost" disabled={pending} onClick={() => setMode('view')}>
                   Cancel
                 </Button>
-                <Button size="sm" variant="danger" disabled={pending} onClick={() => run(() => archiveCustomerPreference(workspaceId, canonicalCustomerId, preference.id))}>
+                <Button size="sm" variant="danger" loading={pending} onClick={() => run(() => archiveCustomerPreference(workspaceId, canonicalCustomerId, preference.id))}>
                   {pending ? 'Archiving…' : 'Confirm archive'}
                 </Button>
               </div>

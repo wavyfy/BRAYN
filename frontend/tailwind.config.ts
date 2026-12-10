@@ -23,6 +23,7 @@ const config: Config = {
         'primary-foreground': token('primary-foreground'),
         accent: token('accent'),
         'accent-foreground': token('accent-foreground'),
+        'accent-soft': token('accent-soft'),
         success: token('success'),
         warning: token('warning'),
         danger: token('danger'),

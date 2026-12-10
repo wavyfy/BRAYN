@@ -39,6 +39,7 @@ export default async function AnalystPage({
     <main>
       <PageHeader
         title="Ask BRAYN"
+       
         description="Merchant Business Analyst — ask questions answered from your Knowledge & Policies."
       />
       <PageBody>

@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { apiFetch, ApiError } from '@/lib/api';
 import { Card } from '@/components/ui/card';
+import { KnowledgeIcon } from '@/components/ui/icons';
 import { ApiErrorState } from '@/components/api-error-state';
 import { PageBody, PageHeader } from '@/components/ui/page-header';
 import { StatusBadge, type BadgeTone } from '@/components/ui/status-badge';
@@ -60,7 +61,7 @@ export default async function KnowledgePage(props: {
                   key={label}
                   href={value ? `?type=${value}` : '?'}
                   aria-current={type === value ? 'page' : undefined}
-                  className={`inline-flex min-h-8 items-center rounded-lg px-3.5 text-[13px] transition duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus max-md:min-h-11 ${type === value ? 'bg-surface font-medium text-foreground shadow-panel' : 'text-muted-foreground hover:text-foreground'}`}
+                  className={`inline-flex min-h-8 items-center rounded-lg px-3.5 text-[13px] transition duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus max-md:min-h-11 ${type === value ? 'bg-accent-soft font-medium text-foreground ring-1 ring-inset ring-accent/40' : 'text-muted-foreground hover:bg-accent-soft/60 hover:text-foreground'}`}
                 >
                   {label}
                 </Link>
@@ -69,6 +70,7 @@ export default async function KnowledgePage(props: {
             {entries.length === 0 ? (
               <div className="mt-4 overflow-hidden rounded-xl border border-border bg-surface shadow-panel">
                 <EmptyState
+                  icon={<KnowledgeIcon />}
                   title="Nothing here yet"
                   message={`No ${type === 'policy' ? 'policy' : type === 'knowledge' ? 'knowledge' : 'knowledge or policy'} entries yet${canManage ? ' — add one to give BRAYN context about your business.' : '.'}`}
                 />
@@ -91,7 +93,7 @@ export default async function KnowledgePage(props: {
                           <li key={entry.id}>
                             <Link
                               href={`/workspace/${workspaceId}/knowledge/${entry.id}`}
-                              className="group block rounded-xl border border-border bg-surface px-5 py-4 shadow-panel transition duration-150 hover:border-border-strong hover:bg-subtle/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                              className="group block rounded-xl border border-border bg-surface px-5 py-4 shadow-panel transition duration-150 hover:border-accent/40 hover:bg-accent-soft/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                             >
                               <div className="flex items-start justify-between gap-3">
                                 <p className="min-w-0 font-display text-[18px] font-medium leading-6 text-foreground [overflow-wrap:anywhere]">{entry.title}</p>

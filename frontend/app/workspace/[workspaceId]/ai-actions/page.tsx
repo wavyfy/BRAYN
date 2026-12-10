@@ -7,6 +7,7 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { formatDateTime } from '@/lib/format';
 import { StatusBadge, type BadgeTone } from '@/components/ui/status-badge';
 import { AiActionDecisionButtons } from './ai-action-decision-buttons';
+import { ShieldIcon } from '@/components/ui/icons';
 
 type AiActionRequest = {
   id: string;
@@ -108,6 +109,7 @@ export default async function AiActionsPage({ params }: { params: Promise<{ work
     <main>
       <PageHeader
         title="AI Actions"
+       
         description="AI Action Control — every AI or tool-initiated action request, and how it was decided."
         actions={pending > 0 && <StatusBadge tone="warning">{pending} awaiting approval</StatusBadge>}
       />
@@ -122,7 +124,7 @@ export default async function AiActionsPage({ params }: { params: Promise<{ work
 
         {requests.length === 0 ? (
           <div className="overflow-hidden rounded-xl border border-border bg-surface shadow-panel">
-            <EmptyState title="No AI actions yet" message="No AI actions have been requested yet. When BRAYN or a tool asks to take an action, it appears here with its risk, approval and outcome." />
+            <EmptyState icon={<ShieldIcon />} title="No AI actions yet" message="No AI actions have been requested yet. When BRAYN or a tool asks to take an action, it appears here with its risk, approval and outcome." />
           </div>
         ) : (
           <>

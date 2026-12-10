@@ -13,7 +13,8 @@ const tree = (initial: (typeof THEMES)[number]) => (
     <ThemeToggle />
   </ThemeProvider>
 );
-const selects = () => screen.getAllByRole('combobox', { name: 'Theme' }) as HTMLSelectElement[];
+const radios = (label: string) => screen.getAllByRole('radio', { name: label }) as HTMLInputElement[];
+const checked = () => THEMES.map((t) => radios(t[0]!.toUpperCase() + t.slice(1)).map((r) => r.checked));
 
 describe('theme preference', () => {
   afterEach(() => {
@@ -28,20 +29,21 @@ describe('theme preference', () => {
     expect([undefined, '', 'blue', 'DARK', 'dark; Path=/'].map(parseTheme)).toEqual(Array(5).fill('system'));
   });
 
-  it('offers Light, Dark and System, each select with its own label', () => {
+  it('offers Light, Dark and System as a named radio group, each toggle with its own group', () => {
     render(tree('system'));
-    const [first, second] = selects();
-    expect([...first!.options].map((o) => o.text)).toEqual(['Light', 'Dark', 'System']);
-    expect(first!.id).not.toBe(second!.id);
+    expect(screen.getAllByRole('radiogroup', { name: 'Theme' })).toHaveLength(2);
+    const [first, second] = radios('Light');
+    expect(first!.name).not.toBe(second!.name);
+    expect(screen.getAllByRole('radio')).toHaveLength(6);
   });
 
   it('applies a choice at once, saves it in a cookie and keeps every toggle in step', () => {
     render(tree('system'));
     for (const choice of ['dark', 'light', 'system'] as const) {
-      fireEvent.change(selects()[0]!, { target: { value: choice } });
+      fireEvent.click(radios(choice[0]!.toUpperCase() + choice.slice(1))[0]!);
       expect(document.documentElement.dataset.theme).toBe(choice);
       expect(document.cookie).toContain(`brayn-theme=${choice}`);
-      expect(selects().map((s) => s.value)).toEqual([choice, choice]);
+      expect(checked()).toEqual(THEMES.map((t) => [t === choice, t === choice]));
     }
   });
 
@@ -58,7 +60,7 @@ describe('theme preference', () => {
     });
     expect(recoverable).not.toHaveBeenCalled();
     expect(consoleError).not.toHaveBeenCalled();
-    expect([...container.querySelectorAll('select')].map((s) => s.value)).toEqual([initial, initial]);
+    expect([...container.querySelectorAll('input:checked')].map((r) => (r as HTMLInputElement).value)).toEqual([initial, initial]);
     await act(async () => root!.unmount());
     consoleError.mockRestore();
   });

@@ -78,7 +78,7 @@ function WorkspaceSwitcher({
         ref.current.querySelector('summary')?.focus();
       }}
     >
-      <summary className="flex cursor-pointer list-none items-center gap-2.5 rounded-lg border border-border bg-surface px-2.5 py-2 shadow-panel transition-colors hover:border-border-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus [&::-webkit-details-marker]:hidden">
+      <summary className="flex cursor-pointer list-none items-center gap-2.5 rounded-lg border border-border bg-surface px-2.5 py-2 shadow-panel transition-colors hover:border-accent/50 group-open:border-accent/60 group-open:bg-accent-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus [&::-webkit-details-marker]:hidden">
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13px] font-semibold text-foreground">
             {current?.name ?? 'Workspace'}
@@ -87,7 +87,7 @@ function WorkspaceSwitcher({
             <span className="block text-xs capitalize text-muted-foreground">{current.role}</span>
           )}
         </span>
-        <ChevronsUpDownIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+        <ChevronsUpDownIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground transition-colors group-open:text-accent" />
       </summary>
       <div className="absolute left-0 right-0 top-full z-30 mt-1 overflow-hidden rounded-lg border border-border bg-surface-elevated p-1 shadow-raised">
         <p className="px-2 pb-1 pt-1.5 text-xs text-muted-foreground">Workspaces</p>
@@ -95,7 +95,7 @@ function WorkspaceSwitcher({
           <Link
             key={workspace.id}
             href={`/workspace/${workspace.id}`}
-            className="flex items-center gap-2 rounded-md px-2 py-1.5 text-[13px] text-foreground hover:bg-subtle"
+            className="flex items-center gap-2 rounded-md px-2 py-1.5 text-[13px] text-foreground transition-colors hover:bg-accent-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus"
           >
             <span className="min-w-0 flex-1 truncate">{workspace.name}</span>
             {workspace.id === current?.id && (
@@ -106,7 +106,7 @@ function WorkspaceSwitcher({
         <div className="my-1 border-t border-border" />
         <Link
           href="/"
-          className="block rounded-md px-2 py-1.5 text-[13px] text-muted-foreground hover:bg-subtle hover:text-foreground"
+          className="block rounded-md px-2 py-1.5 text-[13px] text-muted-foreground hover:bg-accent-soft hover:text-foreground"
         >
           All workspaces
         </Link>
@@ -166,11 +166,11 @@ function NavGroups({
           >
             {group.label}
           </p>
-          <ul className="space-y-px">
+          <ul className="divide-y divide-foreground/[0.07]">
             {group.items.map((item) => {
               const active = isActive(item);
               return (
-                <li key={item.href}>
+                <li key={item.href} className="py-0.5 first:pt-0 last:pb-0">
                   <Link
                     href={item.href}
                     title={collapsed ? item.label : undefined}
@@ -181,7 +181,7 @@ function NavGroups({
                       collapsed && 'justify-center',
                       'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus',
                       active
-                        ? 'bg-surface text-foreground shadow-panel ring-1 ring-border before:absolute before:inset-y-2 before:left-0 before:w-0.5 before:rounded-full before:bg-accent'
+                        ? 'bg-primary font-semibold text-primary-foreground shadow-panel'
                         : 'text-foreground/65 hover:bg-foreground/[0.04] hover:text-foreground',
                     )}
                   >
@@ -189,7 +189,7 @@ function NavGroups({
                       className={cn(
                         'h-4 w-4 shrink-0',
                         active
-                          ? 'text-accent'
+                          ? 'text-primary-foreground'
                           : 'text-muted-foreground group-hover:text-foreground/80',
                       )}
                     />
@@ -331,12 +331,17 @@ export function WorkspaceShell({
           <NavGroups groups={groups} isActive={isActive} collapsed={collapsed} />
         </nav>
 
-        {!collapsed && <ThemeToggle className="mt-3 px-2" />}
+        {!collapsed && (
+          <div className="mt-3 flex items-center gap-2 px-2">
+            <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">Theme</span>
+            <ThemeToggle className="min-w-0 flex-1" />
+          </div>
+        )}
 
         <div
           className={cn(
             'mt-3 min-w-0 border-t border-border pt-3',
-            collapsed ? 'flex justify-center' : 'overflow-hidden px-2',
+            collapsed ? 'flex justify-center' : 'flex items-center gap-1 overflow-hidden rounded-lg px-2 transition-colors hover:bg-accent-soft',
           )}
         >
           <AccountMenu
@@ -356,6 +361,7 @@ export function WorkspaceShell({
                   }
             }
           />
+          {!collapsed && <ChevronsUpDownIcon aria-hidden className="pointer-events-none h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
         </div>
       </aside>
 
@@ -382,7 +388,7 @@ export function WorkspaceShell({
           <Dialog
             title="Navigation"
             onClose={() => setDrawerOpen(false)}
-            className="m-0 mr-auto h-dvh max-h-dvh w-72 max-w-[85vw] overflow-y-auto rounded-none rounded-r-xl p-4"
+            className="brayn-drawer m-0 mr-auto h-dvh max-h-dvh w-72 max-w-[85vw] overflow-y-auto rounded-none rounded-r-xl p-4"
           >
             <button
               type="button"
@@ -401,7 +407,7 @@ export function WorkspaceShell({
                       href={`/workspace/${workspace.id}`}
                       onClick={() => setDrawerOpen(false)}
                       aria-current={workspace.id === workspaceId ? 'true' : undefined}
-                      className="flex min-h-11 items-center gap-2 rounded-lg px-2 text-[13px] text-foreground hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                      className="flex min-h-11 items-center gap-2 rounded-lg px-2 text-[13px] text-foreground hover:bg-accent-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                     >
                       <span className="min-w-0 flex-1 truncate">{workspace.name}</span>
                       {workspace.id === workspaceId && (
@@ -414,7 +420,7 @@ export function WorkspaceShell({
                   <Link
                     href="/"
                     onClick={() => setDrawerOpen(false)}
-                    className="flex min-h-11 items-center rounded-lg px-2 text-[13px] text-muted-foreground hover:bg-subtle hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
+                    className="flex min-h-11 items-center rounded-lg px-2 text-[13px] text-muted-foreground hover:bg-accent-soft hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus"
                   >
                     All workspaces
                   </Link>
@@ -428,7 +434,10 @@ export function WorkspaceShell({
                 onNavigate={() => setDrawerOpen(false)}
               />
             </nav>
-            <ThemeToggle className="mt-4 px-2" />
+            <div className="mt-4 flex items-center gap-2 px-2">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">Theme</span>
+              <ThemeToggle className="min-w-0 flex-1" />
+            </div>
           </Dialog>
         )}
 
