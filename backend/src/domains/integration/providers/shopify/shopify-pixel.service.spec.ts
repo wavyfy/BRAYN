@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ConfigService } from '@nestjs/config';
-import { ProviderError } from '../../../../common/errors/app-error';
+import { NotFoundError, ProviderError } from '../../../../common/errors/app-error';
 import type { StructuredLoggerService } from '../../../../common/logging/structured-logger.service';
 import type { Env } from '../../../../config/env.schema';
 import type { IntegrationService } from '../../integration.service';
@@ -21,7 +21,16 @@ function make(opts: { enabled?: boolean; shopify?: Record<string, string> | null
     getCredentials: vi.fn(async (workspaceId: string, provider: string) => store.get(key(workspaceId, provider)) ?? null),
     setCredentials: vi.fn(async (workspaceId: string, provider: string, credentials: Record<string, string>) => void store.set(key(workspaceId, provider), credentials)),
     listByWorkspace: vi.fn(async () => (store.has(key('ws_1', 'website_tracking')) ? [{ provider: 'website_tracking', status: 'connected' }] : [])),
-    connect: vi.fn(async () => undefined),
+    connect: vi.fn(async (workspaceId: string, provider: string) => void (store.has(key(workspaceId, provider)) || store.set(key(workspaceId, provider), {}))),
+    // The row-locked atomic read-modify-write (mutate is synchronous, so it cannot interleave in-process).
+    updateWebsiteTrackingCredentials: vi.fn(async (workspaceId: string, mutate: (current: Record<string, string>, status: string) => Record<string, string> | null) => {
+      const current = store.get(key(workspaceId, 'website_tracking'));
+      if (!current) throw new NotFoundError('no connection');
+      const next = mutate({ ...current }, 'connected');
+      if (next === null) return false;
+      store.set(key(workspaceId, 'website_tracking'), next);
+      return true;
+    }),
   };
   const adapter = {
     upsertWebPixel: vi.fn<(...args: unknown[]) => Promise<{ id: string }>>(opts.upsert ?? (async () => ({ id: 'gid://shopify/WebPixel/1' }))),
@@ -111,17 +120,96 @@ describe('ShopifyPixelService', () => {
     expect(tracking()!.pixelError).toBeUndefined();
   });
 
-  it('partial failure: Shopify created the pixel but BRAYN could not save it — tracking is unchanged and a retry converges', async () => {
+  it('partial failure: Shopify created the pixel but BRAYN could not commit it — the snippet keeps tracking and a retry converges', async () => {
     const { service, adapter, integrationService, tracking } = make({ tracking: { writeKey: 'wk_1' } });
-    integrationService.setCredentials.mockRejectedValueOnce(new Error('db down'));
-    await expect(service.activate('ws_1')).resolves.toMatchObject({ mode: 'legacy', status: 'failed' });
-    expect(tracking()).toEqual({ writeKey: 'wk_1', pixelStatus: 'failed', pixelError: 'shopify_error' });
+    // Phase 1 (stage token) succeeds, phase 3 (commit) fails.
+    const real = integrationService.updateWebsiteTrackingCredentials.getMockImplementation()!;
+    integrationService.updateWebsiteTrackingCredentials.mockImplementationOnce(real).mockRejectedValueOnce(new Error('db down'));
+    await expect(service.activate('ws_1')).rejects.toThrow('db down');
+    expect(await service.getState('ws_1')).toMatchObject({ mode: 'legacy', status: 'none' });
+    expect(tracking()!.writeKey).toBe('wk_1');
 
     // The orphan pixel at Shopify is found again (no stored id): the adapter's TAKEN -> lookup -> update path adopts it.
     await expect(service.activate('ws_1')).resolves.toMatchObject({ mode: 'pixel', status: 'active' });
     expect(adapter.upsertWebPixel).toHaveBeenCalledTimes(2);
     expect(adapter.upsertWebPixel.mock.calls[1]![2]).toBeUndefined();
     expect(tracking()).toMatchObject({ writeKey: 'wk_1', trackingMode: 'pixel' });
+  });
+
+  describe('concurrency (F1): activation never overwrites a concurrent revoke or key change', () => {
+    function deferred() {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      return { gate, release };
+    }
+
+    it('uninstall/revoke while Shopify is being called: the revoked token is NOT resurrected and the new pixel is removed', async () => {
+      const d = deferred();
+      const { service, adapter, tracking } = make({
+        tracking: { writeKey: 'wk' },
+        upsert: async () => {
+          await d.gate;
+          return { id: 'gid://shopify/WebPixel/9' };
+        },
+      });
+      const activation = service.activate('ws_1');
+      await vi.waitFor(() => expect(adapter.upsertWebPixel).toHaveBeenCalled());
+      const stagedToken = tracking()!.pixelToken;
+      expect(stagedToken).toBeTruthy();
+      expect(tracking()!.trackingMode).toBeUndefined(); // staged token is not usable yet
+
+      await service.revokeForWorkspace('ws_1');
+      d.release();
+      const state = await activation;
+
+      expect(state).toMatchObject({ mode: 'legacy', status: 'none' });
+      expect(tracking()).toEqual({ writeKey: 'wk' });
+      expect(adapter.deleteWebPixel).toHaveBeenCalledWith(SHOPIFY, 'gid://shopify/WebPixel/9');
+    });
+
+    it('write-key rotation during activation is preserved (no lost update)', async () => {
+      const d = deferred();
+      const { service, adapter, integrationService, tracking } = make({
+        tracking: { writeKey: 'old', identitySecret: 'is' },
+        upsert: async () => {
+          await d.gate;
+          return { id: 'gid://shopify/WebPixel/1' };
+        },
+      });
+      const activation = service.activate('ws_1');
+      await vi.waitFor(() => expect(adapter.upsertWebPixel).toHaveBeenCalled());
+
+      await integrationService.updateWebsiteTrackingCredentials('ws_1', (current) => ({ ...current, writeKey: 'rotated' }));
+      d.release();
+      await activation;
+
+      expect(tracking()).toMatchObject({ writeKey: 'rotated', identitySecret: 'is', trackingMode: 'pixel', pixelStatus: 'active' });
+    });
+
+    it('a failed Shopify call after a concurrent revoke does not write failure state or resurrect anything', async () => {
+      const d = deferred();
+      const { service, adapter, tracking } = make({
+        tracking: { writeKey: 'wk' },
+        upsert: async () => {
+          await d.gate;
+          throw new ProviderError('Could not reach Shopify: boom');
+        },
+      });
+      const activation = service.activate('ws_1');
+      await vi.waitFor(() => expect(adapter.upsertWebPixel).toHaveBeenCalled());
+      await service.revokeForWorkspace('ws_1');
+      d.release();
+      await activation;
+      expect(tracking()).toEqual({ writeKey: 'wk' });
+    });
+
+    it('two simultaneous activations converge on one token', async () => {
+      const { service, adapter, tracking } = make();
+      await Promise.all([service.activate('ws_1'), service.activate('ws_1')]);
+      const tokens = new Set(adapter.upsertWebPixel.mock.calls.map((call) => (call[1] as { pixelToken: string }).pixelToken));
+      expect(tokens.size).toBe(1);
+      expect(tracking()).toMatchObject({ trackingMode: 'pixel', pixelToken: [...tokens][0] });
+    });
   });
 
   it('turning the pixel off and on again rotates the token (the way to cut off a leaked one)', async () => {
@@ -183,7 +271,7 @@ describe('ShopifyPixelService', () => {
     });
 
     it('revokeForWorkspace (uninstall) clears only pixel state, makes no Shopify call, and is idempotent', async () => {
-      const { service, adapter, tracking, integrationService } = make({ tracking: { writeKey: 'wk', identitySecret: 'is' } });
+      const { service, adapter, tracking } = make({ tracking: { writeKey: 'wk', identitySecret: 'is' } });
       await service.activate('ws_1');
       adapter.upsertWebPixel.mockClear();
 
@@ -191,9 +279,9 @@ describe('ShopifyPixelService', () => {
       expect(tracking()).toEqual({ writeKey: 'wk', identitySecret: 'is' });
       expect(adapter.deleteWebPixel).not.toHaveBeenCalled();
 
-      const writes = integrationService.setCredentials.mock.calls.length;
+      const snapshot = { ...tracking() };
       await service.revokeForWorkspace('ws_1');
-      expect(integrationService.setCredentials.mock.calls.length).toBe(writes);
+      expect(tracking()).toEqual(snapshot);
     });
 
     it('reinstall: after an uninstall the workspace starts clean and can be provisioned again with a NEW token', async () => {
@@ -207,9 +295,8 @@ describe('ShopifyPixelService', () => {
     });
 
     it('revoking a workspace that never had tracking is a no-op', async () => {
-      const { service, integrationService } = make();
-      await service.revokeForWorkspace('ws_unknown');
-      expect(integrationService.setCredentials).not.toHaveBeenCalled();
+      const { service } = make();
+      await expect(service.revokeForWorkspace('ws_unknown')).resolves.toBeUndefined();
     });
   });
 });

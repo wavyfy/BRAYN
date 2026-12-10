@@ -1194,6 +1194,37 @@ export class IntegrationService {
     return Boolean(row);
   }
 
+  /**
+   * Atomic read-modify-write of the `website_tracking` credential blob. Several writers touch it (write-key and
+   * identity-secret rotation, pixel activation/deactivation, revocation on disconnect/uninstall); each used to read it,
+   * wait (a Shopify call, a round trip) and then replace the WHOLE blob, so a concurrent writer's change — including a
+   * revocation — could be silently undone. The integration row is locked (`FOR UPDATE`) for the read, `mutate` and the
+   * write, so writers are serialized and every one starts from the current state. `mutate` returns the next credentials,
+   * or null to leave them as they are. Never hold the lock across a provider call: do that first, then mutate.
+   * Returns whether anything was written.
+   */
+  async updateWebsiteTrackingCredentials(
+    workspaceId: string,
+    mutate: (current: Record<string, string>, status: string) => Record<string, string> | null,
+  ): Promise<boolean> {
+    return this.database.transaction(async (tx) => {
+      const [row] = await tx
+        .select()
+        .from(integrations)
+        .where(and(eq(integrations.workspaceId, workspaceId), eq(integrations.provider, 'website_tracking')))
+        .limit(1)
+        .for('update');
+      if (!row) {
+        throw new NotFoundError('This workspace has no connection for that provider.');
+      }
+      const current = row.credentials ? (JSON.parse(decryptCredential(row.credentials, this.resolveEncryptionKey())) as Record<string, string>) : {};
+      const next = mutate(current, row.status);
+      if (next === null) return false;
+      await tx.update(integrations).set(this.credentialColumns(next)).where(eq(integrations.id, row.id));
+      return true;
+    });
+  }
+
   async getCredentials(workspaceId: string, provider: IntegrationProvider): Promise<Record<string, string> | null> {
     const existing = await this.findByProvider(workspaceId, provider);
     if (!existing?.credentials) {

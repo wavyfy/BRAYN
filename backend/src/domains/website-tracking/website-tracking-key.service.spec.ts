@@ -12,9 +12,16 @@ function makeDb(rows: unknown[]) {
 }
 
 function makeIntegrationService(existing: Record<string, string> | null = null) {
+  const setCredentials = vi.fn(async (..._args: unknown[]) => undefined);
   return {
     getCredentials: vi.fn(async () => existing),
-    setCredentials: vi.fn(async () => undefined),
+    setCredentials,
+    // The atomic read-modify-write: runs the mutation over the current blob and stores the result.
+    updateWebsiteTrackingCredentials: vi.fn(async (workspaceId: string, mutate: (current: Record<string, string>, status: string) => Record<string, string> | null) => {
+      const next = mutate(existing ?? {}, 'connected');
+      if (next) await setCredentials(workspaceId, 'website_tracking', next);
+      return next !== null;
+    }),
   };
 }
 

@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { ConflictError } from '../../../../common/errors/app-error';
+import { ConflictError, NotFoundError } from '../../../../common/errors/app-error';
 import { StructuredLoggerService } from '../../../../common/logging/structured-logger.service';
 import type { Env } from '../../../../config/env.schema';
 import { IntegrationService } from '../../integration.service';
@@ -68,30 +68,56 @@ export class ShopifyPixelService {
     if (!shopify?.accessToken || !shopify.shopDomain) throw new ConflictError('Connect your Shopify store first.');
 
     await this.ensureWebsiteTrackingConnected(workspaceId);
-    const existing = (await this.integrationService.getCredentials(workspaceId, 'website_tracking')) ?? {};
-    const pixelToken = existing.pixelToken || randomBytes(24).toString('base64url');
 
+    // Phase 1 (row lock, no network): stage the token. It is unusable until trackingMode flips to 'pixel' in phase 3.
+    const candidate = randomBytes(24).toString('base64url');
+    let pixelToken = candidate;
+    let existingPixelId: string | undefined;
+    await this.integrationService.updateWebsiteTrackingCredentials(workspaceId, (current) => {
+      pixelToken = current.pixelToken || candidate;
+      existingPixelId = current.pixelId || undefined;
+      return current.pixelToken ? null : { ...current, pixelToken };
+    });
+
+    // Phase 2 (no lock held): the Shopify call.
+    let result: { id: string } | null = null;
+    let failure: PixelFailureReason | null = null;
     try {
-      const { id } = await this.shopifyAdapter.upsertWebPixel(
+      result = await this.shopifyAdapter.upsertWebPixel(
         shopify,
         { apiBase: this.config.get('BACKEND_URL', { infer: true }), workspaceId, pixelToken },
-        existing.pixelId || undefined,
+        existingPixelId,
       );
-      await this.write(workspaceId, {
-        ...existing,
-        trackingMode: 'pixel',
-        pixelToken,
-        pixelId: id,
-        pixelStatus: 'active',
-        pixelProvisionedAt: new Date().toISOString(),
-        pixelError: undefined,
-      });
-      this.logger.event('log', 'Shopify web pixel provisioned', 'ShopifyPixel', { workspaceId });
     } catch (error) {
-      const reason = classify(error);
-      // Only the failure is recorded: mode/token are untouched, so a merchant on the manual snippet keeps tracking.
-      await this.write(workspaceId, { ...existing, pixelStatus: 'failed', pixelError: reason });
-      this.logger.event('warn', 'Shopify web pixel provisioning failed', 'ShopifyPixel', { workspaceId, reason });
+      failure = classify(error);
+    }
+
+    // Phase 3 (row lock): commit only if the staged token is still the workspace's token. A revoke, uninstall or
+    // rotation that ran meanwhile wins: its state is never overwritten and a revoked token never comes back.
+    let superseded = false;
+    await this.integrationService.updateWebsiteTrackingCredentials(workspaceId, (current) => {
+      if (current.pixelToken !== pixelToken) {
+        superseded = true;
+        return null;
+      }
+      if (result) {
+        const { pixelError: _cleared, ...rest } = current;
+        return { ...rest, trackingMode: 'pixel', pixelId: result.id, pixelStatus: 'active', pixelProvisionedAt: new Date().toISOString() };
+      }
+      // Failure: record it only. Mode is untouched, and a token that was only staged is dropped so a retry starts clean.
+      const next: Record<string, string> = { ...current, pixelStatus: 'failed', pixelError: failure ?? 'shopify_error' };
+      if (current.trackingMode !== 'pixel') delete next.pixelToken;
+      return next;
+    });
+
+    if (superseded) {
+      // Revoked while provisioning: remove the pixel we just created so it is not left orphaned on the shop.
+      if (result) await this.shopifyAdapter.deleteWebPixel(shopify, result.id).catch(() => undefined);
+      this.logger.event('warn', 'Shopify web pixel activation superseded by a revoke', 'ShopifyPixel', { workspaceId });
+    } else if (result) {
+      this.logger.event('log', 'Shopify web pixel provisioned', 'ShopifyPixel', { workspaceId });
+    } else {
+      this.logger.event('warn', 'Shopify web pixel provisioning failed', 'ShopifyPixel', { workspaceId, reason: failure });
     }
     return this.getState(workspaceId);
   }
@@ -108,29 +134,40 @@ export class ShopifyPixelService {
     }
   }
 
-  /** Merchant turns the pixel off: removes it from the shop (best effort) and revokes the token; the snippet resumes. */
+  /**
+   * Merchant turns the pixel off: the token is revoked FIRST (atomically, so ingest stops at once), then the pixel is
+   * removed from the shop (best effort; a failure leaves a harmless orphan that no longer has a valid token).
+   */
   async deactivate(workspaceId: string): Promise<ShopifyPixelState> {
-    const existing = (await this.integrationService.getCredentials(workspaceId, 'website_tracking')) ?? {};
-    if (existing.pixelId) {
+    const pixelId = await this.revokeForWorkspace(workspaceId);
+    if (pixelId) {
       const shopify = await this.integrationService.getCredentials(workspaceId, 'shopify');
       if (shopify?.accessToken && shopify.shopDomain) {
-        await this.shopifyAdapter.deleteWebPixel(shopify, existing.pixelId).catch((error) => {
+        await this.shopifyAdapter.deleteWebPixel(shopify, pixelId).catch((error) => {
           this.logger.event('warn', 'Shopify web pixel removal failed; token revoked anyway', 'ShopifyPixel', { workspaceId, reason: classify(error) });
         });
       }
     }
-    await this.revokeForWorkspace(workspaceId);
     return this.getState(workspaceId);
   }
 
   /**
    * Revokes the pixel token and resets the pixel state without calling Shopify (uninstall: the app's token is already
-   * revoked and Shopify removes the app's pixel itself). Everything else in the credentials is kept.
+   * revoked and Shopify removes the app's pixel itself). Everything else in the credentials is kept. Returns the id of
+   * the pixel that was registered, if any. Atomic under the credential row lock.
    */
-  async revokeForWorkspace(workspaceId: string): Promise<void> {
-    const existing = await this.integrationService.getCredentials(workspaceId, 'website_tracking');
-    if (!existing || !PIXEL_KEYS.some((key) => existing[key] !== undefined)) return;
-    await this.write(workspaceId, existing, true);
+  async revokeForWorkspace(workspaceId: string): Promise<string | undefined> {
+    let pixelId: string | undefined;
+    try {
+      await this.integrationService.updateWebsiteTrackingCredentials(workspaceId, (current) => {
+        if (!PIXEL_KEYS.some((key) => current[key] !== undefined)) return null;
+        pixelId = current.pixelId || undefined;
+        return Object.fromEntries(Object.entries(current).filter(([key]) => !(PIXEL_KEYS as readonly string[]).includes(key)));
+      });
+    } catch (error) {
+      if (!(error instanceof NotFoundError)) throw error;
+    }
+    return pixelId;
   }
 
   private async ensureWebsiteTrackingConnected(workspaceId: string): Promise<void> {
@@ -139,14 +176,6 @@ export class ShopifyPixelService {
     if (!current || current.status === 'disconnected') {
       await this.integrationService.connect(workspaceId, 'website_tracking');
     }
-  }
-
-  /** Replaces the credentials; `clearPixel` drops every pixel key, otherwise undefined values are dropped. */
-  private async write(workspaceId: string, next: Record<string, string | undefined>, clearPixel = false): Promise<void> {
-    const entries = Object.entries(next).filter(
-      (entry): entry is [string, string] => entry[1] !== undefined && !(clearPixel && (PIXEL_KEYS as readonly string[]).includes(entry[0])),
-    );
-    await this.integrationService.setCredentials(workspaceId, 'website_tracking', Object.fromEntries(entries));
   }
 }
 
