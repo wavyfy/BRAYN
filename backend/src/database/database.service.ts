@@ -1,4 +1,4 @@
-import { Injectable, type OnModuleDestroy } from '@nestjs/common';
+import { Injectable, Logger, type OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
@@ -19,6 +19,7 @@ import './safe-db-error';
  */
 @Injectable()
 export class DatabaseService implements OnModuleDestroy {
+  private readonly logger = new Logger(DatabaseService.name);
   private pool?: Pool;
   private db?: NodePgDatabase;
 
@@ -32,11 +33,41 @@ export class DatabaseService implements OnModuleDestroy {
     return this.connect().db;
   }
 
+  /**
+   * We check the client out ourselves instead of letting drizzle's pool path do it: drizzle runs `begin` outside its
+   * try/finally, so a failed `begin` (dropped connection, restart) never released the client and ten of them hang
+   * every query on the instance. A client whose `begin` failed, or whose rollback/commit failed (an error that is not
+   * the callback's own), is in an unknown state and is destroyed rather than returned to the pool.
+   */
   async transaction<T>(fn: (tx: NodePgDatabase) => Promise<T>): Promise<T> {
-    const { db } = this.connect();
-    // drizzle's transaction callback receives a transaction-scoped query
-    // builder that shares the same query API surface as the top-level db.
-    return db.transaction((tx) => fn(tx as unknown as NodePgDatabase));
+    const { pool } = this.connect();
+    const client = await pool.connect();
+    let callbackError: { error: unknown } | undefined;
+    let broken = false;
+    // pg-pool drops its idle error listener at checkout; an 'error' on a checked-out client between queries would
+    // otherwise be an uncaught exception that kills the process. Mark the client broken instead.
+    const onClientError = () => {
+      broken = true;
+    };
+    client.on('error', onClientError);
+    try {
+      // drizzle's transaction callback receives a transaction-scoped query
+      // builder that shares the same query API surface as the top-level db.
+      return await drizzle(client).transaction(async (tx) => {
+        try {
+          return await fn(tx as unknown as NodePgDatabase);
+        } catch (error) {
+          callbackError = { error };
+          throw error;
+        }
+      });
+    } catch (error) {
+      broken ||= !callbackError || callbackError.error !== error;
+      throw error;
+    } finally {
+      client.removeListener('error', onClientError);
+      client.release(broken);
+    }
   }
 
   async ping(): Promise<void> {
@@ -56,6 +87,8 @@ export class DatabaseService implements OnModuleDestroy {
 
     if (!this.pool || !this.db) {
       this.pool = new Pool({ connectionString });
+      // An idle client dropped by the server emits 'error' on the pool; unhandled, it would crash the process.
+      this.pool.on('error', () => this.logger.warn('Idle database client error; the pool will replace it.'));
       this.db = drizzle(this.pool);
     }
 

@@ -56,6 +56,12 @@
     return;
   }
 
+  // A second copy (the manual snippet plus the Shopify app embed, or a theme that loads it twice) must not send every
+  // event twice: events carry a random eventId, so the server cannot tell the duplicates apart. First valid copy wins.
+  if (window.brayn && window.brayn.loaded) return;
+  window.brayn = window.brayn || {};
+  window.brayn.loaded = true;
+
   var VISITOR_KEY = 'brayn_visitor_id';
   var SESSION_KEY = 'brayn_session_id';
 
@@ -119,6 +125,5 @@
 
   send('page_view', { url: location.href, referrer: document.referrer, title: document.title });
 
-  window.brayn = window.brayn || {};
   window.brayn.track = send;
 })();
