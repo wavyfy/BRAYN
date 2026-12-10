@@ -4,6 +4,7 @@ import { commerceProducts } from '../../database/schema/commerce-products';
 import { commerceProductVariants } from '../../database/schema/commerce-product-variants';
 import { DatabaseService } from '../../database/database.service';
 import type { IntegrationProvider } from '../integration/dto/connect-integration.schema';
+import { ERASURE_LOCK_BUDGET_MS, LockBudget, lockWithin } from '../../database/lock-wait';
 
 export interface NormalizedVariant {
   externalId: string;
@@ -53,8 +54,12 @@ export async function lockCatalogForWrite(tx: Pick<DatabaseService['client'], 'e
   await tx.execute(sql`select pg_advisory_xact_lock_shared(hashtextextended(${catalogLockKey(integrationId)}, 0))`);
   await tx.execute(sql`set local lock_timeout to default`); // the limit is for this lock only, not later row locks
 }
-export const lockCatalogForErasure = (tx: Pick<DatabaseService['client'], 'execute'>, integrationId: string) =>
-  tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${catalogLockKey(integrationId)}, 0))`);
+/** Bounded like every erasure lock: a busy catalog throws LockBusyError (503) with nothing written; the caller retries. */
+export const lockCatalogForErasure = (
+  tx: Pick<DatabaseService['client'], 'execute'>,
+  integrationId: string,
+  limit: number | LockBudget = ERASURE_LOCK_BUDGET_MS,
+) => lockWithin(tx, limit, 'catalog-erasure', () => tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${catalogLockKey(integrationId)}, 0))`));
 
 export interface ProductVariantListItem {
   id: string;

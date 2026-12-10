@@ -1,10 +1,11 @@
 import { createHmac } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, ne, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import type { Env } from '../../config/env.schema';
 import { ServiceUnavailableError } from '../../common/errors/app-error';
+import { LockBudget, lockWithin, MERCHANT_ERASURE_LOCK_WAIT_MS, WRITER_LOCK_WAIT_MS } from '../../database/lock-wait';
 import {
   erasedCustomerIdentifiers,
   type ErasedIdentifierKind,
@@ -37,9 +38,13 @@ export function orderIdentifier(provider: string, externalId: string): ErasedIde
  * The per-workspace erasure lock, shared side — see ErasedIdentifierService. A plain function so services that
  * only need the lock (identity resolution, website ingest) don't take a new constructor dependency.
  */
-export async function lockErasureShared(tx: NodePgDatabase, workspaceId: string): Promise<void> {
-  await tx.execute(
-    sql`select pg_advisory_xact_lock_shared(hashtextextended(${`customer-erasure:${workspaceId}`}, 0))`,
+export async function lockErasureShared(
+  tx: NodePgDatabase,
+  workspaceId: string,
+  limit: number | LockBudget = WRITER_LOCK_WAIT_MS,
+): Promise<void> {
+  await lockWithin(tx, limit, 'customer-erasure', () =>
+    tx.execute(sql`select pg_advisory_xact_lock_shared(hashtextextended(${`customer-erasure:${workspaceId}`}, 0))`),
   );
 }
 
@@ -68,13 +73,18 @@ const keyOf = (identifier: ErasedIdentifier) => `${identifier.kind}${SEP}${ident
 export class ErasedIdentifierService {
   constructor(private readonly config: ConfigService<Env, true>) {}
 
-  async lockShared(tx: NodePgDatabase, workspaceId: string): Promise<void> {
-    await lockErasureShared(tx, workspaceId);
+  /** Bounded: a busy lock throws LockBusyError (503) with nothing written; callers retry. */
+  async lockShared(tx: NodePgDatabase, workspaceId: string, limit: number | LockBudget = WRITER_LOCK_WAIT_MS): Promise<void> {
+    await lockErasureShared(tx, workspaceId, limit);
   }
 
-  async lockExclusive(tx: NodePgDatabase, workspaceId: string): Promise<void> {
-    await tx.execute(
-      sql`select pg_advisory_xact_lock(hashtextextended(${`customer-erasure:${workspaceId}`}, 0))`,
+  async lockExclusive(
+    tx: NodePgDatabase,
+    workspaceId: string,
+    limit: number | LockBudget = MERCHANT_ERASURE_LOCK_WAIT_MS,
+  ): Promise<void> {
+    await lockWithin(tx, limit, 'customer-erasure', () =>
+      tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`customer-erasure:${workspaceId}`}, 0))`),
     );
   }
 
@@ -97,6 +107,17 @@ export class ErasedIdentifierService {
       return 0;
     }
     const keyId = fingerprint(secret);
+    // Never mix key ids inside one workspace: findBlocked would then refuse every write there. Fail before inserting.
+    const [mixed] = await tx
+      .select({ keyId: erasedCustomerIdentifiers.keyId })
+      .from(erasedCustomerIdentifiers)
+      .where(and(eq(erasedCustomerIdentifiers.workspaceId, workspaceId), ne(erasedCustomerIdentifiers.keyId, keyId)))
+      .limit(1);
+    if (mixed) {
+      throw new ServiceUnavailableError(
+        'Erased-customer identifiers in this workspace were written under a different ERASURE_HMAC_SECRET — refusing to add rows under another key.',
+      );
+    }
     await tx
       .insert(erasedCustomerIdentifiers)
       .values(

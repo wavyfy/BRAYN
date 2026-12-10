@@ -1147,7 +1147,7 @@ describe('IntegrationService', () => {
     }
 
     function makeService(tx: ReturnType<typeof makeTx>) {
-      const database = { transaction: vi.fn((fn: (tx: unknown) => unknown) => fn({ select: tx.select, delete: tx.delete, update: tx.update, execute: vi.fn() })) };
+      const database = { transaction: vi.fn((fn: (tx: unknown) => unknown) => fn({ select: tx.select, delete: tx.delete, update: tx.update, execute: vi.fn(async () => ({ rows: [{ setting: '0' }] })) })) };
       return new IntegrationService(database as unknown as DatabaseService, makeConfig(), makeRegistry(), makeImportRunService(), makeReconciliationRunService(), makeEventBus());
     }
 
