@@ -148,6 +148,26 @@ export async function connectProviderWithCredentials(workspaceId: string, provid
   await connectIntegrationCredentials(workspaceId, provider, credentials);
 }
 
+export type ShopifyPixelState = {
+  enabled: boolean;
+  mode: 'legacy' | 'pixel';
+  status: 'none' | 'active' | 'failed';
+  failureReason: 'missing_scope' | 'not_deployed' | 'shopify_error' | null;
+  shopConnected: boolean;
+  shopDomain: string | null;
+  privacySettingsUrl: string | null;
+  customerEventsUrl: string | null;
+  legacySnippet: { writeKeyConfigured: boolean; lastEventAt: string | null };
+};
+
+export async function activateShopifyPixel(workspaceId: string): Promise<ShopifyPixelState> {
+  return apiFetch(`/api/v1/workspaces/${workspaceId}/website-tracking/pixel/activate`, { method: 'POST' });
+}
+
+export async function deactivateShopifyPixel(workspaceId: string): Promise<ShopifyPixelState> {
+  return apiFetch(`/api/v1/workspaces/${workspaceId}/website-tracking/pixel/deactivate`, { method: 'POST' });
+}
+
 export async function generateWebsiteTrackingWriteKey(workspaceId: string): Promise<{ writeKey: string }> {
   return apiFetch(`/api/v1/workspaces/${workspaceId}/website-tracking/write-key`, { method: 'POST' });
 }
