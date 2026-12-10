@@ -5,6 +5,7 @@ import { IntegrationHealthService } from './integration-health.service';
 import { ImportRunService } from './import-run.service';
 import { WebhookIngestService } from './webhook-ingest.service';
 import { ReconciliationRunService } from './reconciliation-run.service';
+import { ShopifyPixelService } from './providers/shopify/shopify-pixel.service';
 import { WorkspaceMembershipGuard } from '../workspace/workspace-membership.guard';
 import { RequireWorkspaceRole } from '../workspace/require-workspace-role.decorator';
 import { connectIntegrationSchema, type ConnectIntegrationInput } from './dto/connect-integration.schema';
@@ -26,6 +27,7 @@ export class IntegrationController {
     private readonly importRunService: ImportRunService,
     private readonly webhookIngestService: WebhookIngestService,
     private readonly reconciliationRunService: ReconciliationRunService,
+    private readonly shopifyPixel: ShopifyPixelService,
   ) {}
 
   @Get()
@@ -135,6 +137,10 @@ export class IntegrationController {
     @Param('workspaceId') workspaceId: string,
     @Param('provider') provider: ConnectIntegrationInput['provider'],
   ) {
+    // A manual Shopify disconnect must also kill the web-pixel token (and remove the pixel from the shop, best effort):
+    // otherwise a disconnected store's storefront could keep sending events with a still-valid public token. Revocation
+    // failing aborts the disconnect (fail closed) so the merchant can retry rather than believe tracking is off.
+    if (provider === 'shopify') await this.shopifyPixel.deactivate(workspaceId);
     await this.integrationService.disconnect(workspaceId, provider);
   }
 
