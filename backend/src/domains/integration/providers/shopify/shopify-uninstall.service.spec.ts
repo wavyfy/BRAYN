@@ -36,7 +36,6 @@ function makeService(
   const config = { get: (key: keyof Env) => env[key] } as unknown as ConfigService<Env, true>;
   const integrationService = {
     disconnect: vi.fn(async () => ({})),
-    disconnectWebsiteTracking: vi.fn(async () => true),
     resolveShopHolders: vi.fn(async () => ({ holders: rows, conflicts: options.conflicts ?? [] })),
   } as unknown as IntegrationService;
   const logger = { event: vi.fn() } as unknown as StructuredLoggerService;
@@ -68,20 +67,25 @@ describe('ShopifyUninstallService', () => {
     expect(integrationService.disconnect).toHaveBeenCalledWith('ws_2', 'shopify', '1');
   });
 
-  it('also disconnects each matching workspace’s website tracking, never one of a different same-domain store', async () => {
+  it('touches only the Shopify connection this installation owns: never website tracking, other integrations, retained former holders or another same-domain store', async () => {
     const { service, integrationService } = makeService({
       rows: [
-        { workspaceId: 'ws_1', status: 'connected', shopifyShopId: '1' },
-        { workspaceId: 'ws_2', status: 'disconnected', shopifyShopId: '1' },
+        { workspaceId: 'ws_current', status: 'connected', shopifyShopId: '1' },
+        { workspaceId: 'ws_former', status: 'disconnected', shopifyShopId: '1' }, // retained former holder (data kept)
       ],
       conflicts: [{ workspaceId: 'ws_other', status: 'connected', shopifyShopId: '2' }],
     });
 
+    await expect(service.handle(BODY, signedHeaders())).resolves.toEqual({ disconnected: 1 });
+    // Exactly one call, for the current holder's Shopify row. website_tracking / woocommerce / flexype are never named.
+    expect(vi.mocked(integrationService.disconnect).mock.calls).toEqual([['ws_current', 'shopify', '1']]);
+  });
+
+  it('mixed integrations: a workspace that also has website tracking and WooCommerce loses only its Shopify connection', async () => {
+    const { service, integrationService } = makeService({ rows: [{ workspaceId: 'ws_1', status: 'connected', shopifyShopId: '1' }] });
     await service.handle(BODY, signedHeaders());
-    // ws_2 is a redelivery: its Shopify row is already disconnected, its tracking still gets cleaned.
-    expect(integrationService.disconnectWebsiteTracking).toHaveBeenCalledWith('ws_1');
-    expect(integrationService.disconnectWebsiteTracking).toHaveBeenCalledWith('ws_2');
-    expect(integrationService.disconnectWebsiteTracking).not.toHaveBeenCalledWith('ws_other');
+    expect(vi.mocked(integrationService.disconnect).mock.calls.map((call) => call[1])).toEqual(['shopify']);
+    expect(Object.keys(integrationService)).not.toContain('disconnectWebsiteTracking');
   });
 
   it('resolves by the payload shop id (stable across domain aliases) and never disconnects a same-domain different store', async () => {

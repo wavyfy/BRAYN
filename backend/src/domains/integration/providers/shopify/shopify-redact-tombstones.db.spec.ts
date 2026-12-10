@@ -285,21 +285,47 @@ describe('Shopify redact tombstones + uninstall cleanup (real DB)', { timeout: 1
     }
   });
 
-  it('uninstall disconnects the shop’s website_tracking, keeps imported data, leaves another shop alone, and a redelivery is harmless', async () => {
-    const trackingRow = async (workspaceId: string) =>
-      (await db.client.select().from(integrations).where(and(eq(integrations.workspaceId, workspaceId), eq(integrations.provider, 'website_tracking'))))[0]!;
-    expect((await trackingRow(shopA.workspaceId)).status).toBe('connected');
+  it('uninstall disconnects only the Shopify connection it owns: website tracking, other integrations, a retained former holder and another tenant keep their credentials; a redelivery is harmless', async () => {
+    const rowOf = async (workspaceId: string, provider: 'shopify' | 'website_tracking' | 'woocommerce') =>
+      (await db.client.select().from(integrations).where(and(eq(integrations.workspaceId, workspaceId), eq(integrations.provider, provider))))[0]!;
+    const trackingCreds = async (workspaceId: string) => await integrationService.getCredentials(workspaceId, 'website_tracking');
 
-    await expect(uninstallShop(shopA)).resolves.toEqual({ disconnected: 1 });
-    const after = await trackingRow(shopA.workspaceId);
-    expect(after.status).toBe('disconnected');
-    expect(after.credentials).toBeNull();
-    expect(await customerRows(shopB.workspaceId, '1001')).toHaveLength(1); // data kept (B) and untouched
-    expect((await trackingRow(shopB.workspaceId)).status).toBe('connected');
-    expect((await trackingRow(shopB.workspaceId)).credentials).not.toBeNull();
+    // A retained former holder of shop A: its Shopify row is disconnected (data kept), and it runs its own independent tracking.
+    const former = randomUUID();
+    await db.client.insert(workspaces).values({ id: former, name: 'Former Shopify Holder' });
+    try {
+      await integrationService.connect(former, 'shopify');
+      await db.client.update(integrations).set({ status: 'disconnected', shopifyShopId: shopA.shopId, shopDomain: shopA.domain, credentials: null }).where(and(eq(integrations.workspaceId, former), eq(integrations.provider, 'shopify')));
+      await integrationService.connect(former, 'website_tracking');
+      const formerKey = (await tracking.generate(former)).writeKey;
+      // Mixed integrations on the current holder.
+      await integrationService.connect(shopA.workspaceId, 'woocommerce');
 
-    await expect(uninstallShop(shopA)).resolves.toEqual({ disconnected: 0 });
-    expect((await trackingRow(shopA.workspaceId)).status).toBe('disconnected');
+      const writeKeyA = (await trackingCreds(shopA.workspaceId))!.writeKey;
+      expect((await rowOf(shopA.workspaceId, 'website_tracking')).status).toBe('connected');
+
+      await expect(uninstallShop(shopA)).resolves.toEqual({ disconnected: 1 });
+
+      expect((await rowOf(shopA.workspaceId, 'shopify')).status).toBe('disconnected');
+      // Independent credentials survive on the current holder, the former holder and the other tenant.
+      expect((await rowOf(shopA.workspaceId, 'website_tracking')).status).toBe('connected');
+      expect((await trackingCreds(shopA.workspaceId))!.writeKey).toBe(writeKeyA);
+      expect((await rowOf(shopA.workspaceId, 'woocommerce')).status).toBe('connected');
+      expect((await rowOf(former, 'shopify')).status).toBe('disconnected');
+      expect((await rowOf(former, 'website_tracking')).status).toBe('connected');
+      expect((await trackingCreds(former))!.writeKey).toBe(formerKey);
+      expect(await customerRows(shopB.workspaceId, '1001')).toHaveLength(1); // data kept (B) and untouched
+      expect((await rowOf(shopB.workspaceId, 'website_tracking')).status).toBe('connected');
+      expect((await rowOf(shopB.workspaceId, 'shopify')).status).toBe('connected');
+
+      // Repeated uninstall: nothing is live any more, nothing changes.
+      await expect(uninstallShop(shopA)).resolves.toEqual({ disconnected: 0 });
+      expect((await trackingCreds(shopA.workspaceId))!.writeKey).toBe(writeKeyA);
+      expect((await trackingCreds(former))!.writeKey).toBe(formerKey);
+    } finally {
+      await db.client.delete(integrations).where(eq(integrations.workspaceId, former));
+      await db.client.delete(workspaces).where(eq(workspaces.id, former));
+    }
   });
 
   it('pool exhaustion on the real pool: waiting transactions fail fast with a connect timeout and the pool recovers', async () => {

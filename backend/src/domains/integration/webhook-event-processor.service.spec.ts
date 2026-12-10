@@ -4,6 +4,7 @@ import type { SQL } from 'drizzle-orm';
 import { WebhookEventProcessorService, WEBHOOK_MAX_ATTEMPTS, type ClaimedWebhookEvent } from './webhook-event-processor.service';
 import { createEvent } from '../../common/events/domain-event';
 import type { DatabaseService } from '../../database/database.service';
+import { LockBusyError } from '../../database/lock-wait';
 import type { CustomerService } from '../commerce/customer.service';
 import type { ProductService } from '../commerce/product.service';
 import type { OrderService } from '../commerce/order.service';
@@ -187,6 +188,25 @@ describe('WebhookEventProcessorService', () => {
         'WebhookEventProcessorService',
         expect.objectContaining({ webhookEventId: 'wh_1', integrationId: 'int_1', workspaceId: 'ws_1', attempt: 2, error: 'db down' }),
       );
+    });
+
+    it('a busy erasure lock (LockBusyError) is not waited for again in-process: one attempt, rescheduled with backoff, never dead-lettered early', async () => {
+      const { processor, customerService, updateChain } = makeProcessor();
+      vi.mocked(customerService.upsertMany).mockRejectedValue(new LockBusyError('customer-erasure'));
+      stubClaim(processor, claimed({ resource: 'customer', data: customer }, { attempt: 1 }));
+
+      await expect(processor.processEvent('wh_1')).resolves.toBe(true);
+
+      expect(customerService.upsertMany).toHaveBeenCalledTimes(1);
+      expect(lastSet(updateChain)).toMatchObject({ status: 'pending', claimToken: null, lockedUntil: null });
+    });
+
+    it('a delivery that keeps meeting a busy lock dead-letters only after the attempt budget, and stays replayable', async () => {
+      const { processor, customerService, updateChain } = makeProcessor();
+      vi.mocked(customerService.upsertMany).mockRejectedValue(new LockBusyError('customer-erasure'));
+      stubClaim(processor, claimed({ resource: 'customer', data: customer }, { attempt: WEBHOOK_MAX_ATTEMPTS }));
+      await processor.processEvent('wh_1');
+      expect(lastSet(updateChain)).toMatchObject({ status: 'dead_letter' });
     });
 
     it('dead-letters once the final attempt fails', async () => {

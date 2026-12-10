@@ -23,8 +23,9 @@ export interface ShopifyUninstallResult {
  * BRAYN integration connected to that shop is disconnected via the normal
  * `IntegrationService.disconnect()` — credentials cleared, status
  * `disconnected` (which WebhookIngestService and sync already refuse), and
- * all historical merchant data kept; the workspace's `website_tracking` integration (the storefront snippet's write key)
- * is disconnected with it (deletion is shop/redact's job, which
+ * all historical merchant data kept. Nothing else is touched: the workspace's other integrations, including its own
+ * `website_tracking` credentials (independent of the Shopify installation), and retained former holders of the shop
+ * stay as they are (deletion is shop/redact's job, which
  * Shopify sends separately after its own retention window).
  *
  * App-level like ShopifyComplianceService (one route for every shop, signed
@@ -74,11 +75,10 @@ export class ShopifyUninstallService {
     const matching = rows.filter((row) => row.shopifyShopId === shopId);
     let disconnected = 0;
     for (const integration of matching) {
-      if (integration.status !== 'disconnected' && (await this.integrationService.disconnect(integration.workspaceId, 'shopify', shopId))) {
-        disconnected++;
-      }
-      // Also on a redelivery (the Shopify row is already disconnected): a failure here is retried by Shopify's retry.
-      await this.integrationService.disconnectWebsiteTracking(integration.workspaceId);
+      // A row that is already disconnected is a retained former holder (or a redelivery): its data and its workspace's
+      // other integrations are never touched. Only the live connection this installation owned is disconnected.
+      if (integration.status === 'disconnected') continue;
+      if (await this.integrationService.disconnect(integration.workspaceId, 'shopify', shopId)) disconnected++;
     }
 
     if (disconnected > 0) {

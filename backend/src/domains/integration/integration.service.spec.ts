@@ -139,32 +139,6 @@ describe('IntegrationService', () => {
     await expect(service.connect('ws_1', 'shopify')).rejects.toMatchObject({ code: 'CONFLICT' });
   });
 
-  describe('disconnectWebsiteTracking()', () => {
-    const build = (selected: unknown[][], updateChain = makeChain([{}])) => {
-      const client = { select: makeSelectQueue(selected), update: vi.fn(() => updateChain) };
-      const service = new IntegrationService({ client } as unknown as DatabaseService, makeConfig(), makeRegistry(), makeImportRunService(), makeReconciliationRunService(), makeEventBus());
-      return { service, client, updateChain };
-    };
-
-    it('clears the credentials (write key, identity secret, origins) of a live website_tracking integration', async () => {
-      const { service, updateChain } = build([[{ id: 'wt_1', status: 'connected' }], [{ id: 'wt_1', status: 'connected' }]]);
-      await expect(service.disconnectWebsiteTracking('ws_1')).resolves.toBe(true);
-      expect(updateChain.set).toHaveBeenCalledWith({ status: 'disconnected', lastSyncError: null, credentials: null });
-    });
-
-    it('is a no-op when the workspace has no website_tracking integration', async () => {
-      const { service, client } = build([[]]);
-      await expect(service.disconnectWebsiteTracking('ws_1')).resolves.toBe(false);
-      expect(client.update).not.toHaveBeenCalled();
-    });
-
-    it('is a no-op when it is already disconnected', async () => {
-      const { service, client } = build([[{ id: 'wt_1', status: 'disconnected' }]]);
-      await expect(service.disconnectWebsiteTracking('ws_1')).resolves.toBe(false);
-      expect(client.update).not.toHaveBeenCalled();
-    });
-  });
-
   describe('disconnect()', () => {
     it('marks a connected integration as disconnected', async () => {
       const existing = { id: 'int_1', workspaceId: 'ws_1', provider: 'shopify', status: 'connected' };
