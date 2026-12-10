@@ -11,6 +11,13 @@ import {
   type ErasedIdentifierKind,
 } from '../../database/schema/erased-customer-identifiers';
 
+/** A tombstone as stored: keyed hash of one identifier, plus the fingerprint of the key that made it. */
+export interface HashedTombstone {
+  kind: ErasedIdentifierKind;
+  valueHmac: string;
+  keyId: string;
+}
+
 /** One identifier of an erased customer, before hashing. `value` is already normalized (see the builders below). */
 export interface ErasedIdentifier {
   kind: ErasedIdentifierKind;
@@ -183,6 +190,42 @@ export class ErasedIdentifierService {
     return (identifier) =>
       identifier !== null &&
       blocked.has(hashByKey.get(keyOf(identifier)) ?? hmac(secret, workspaceId, identifier));
+  }
+
+  /**
+   * The tombstone rows `record` would write for these identifiers, without writing them. The erasure ledger stores
+   * these (keyed hashes only, never the identifiers) outside the database so a restore can put them back.
+   */
+  tombstonesFor(workspaceId: string, identifiers: ErasedIdentifier[]): HashedTombstone[] {
+    const secret = this.requireSecret();
+    const keyId = fingerprint(secret);
+    const unique = [...new Map(identifiers.map((identifier) => [keyOf(identifier), identifier])).values()];
+    return unique.map((identifier) => ({ kind: identifier.kind, valueHmac: hmac(secret, workspaceId, identifier), keyId }));
+  }
+
+  /** The tombstones of these identifiers, hashed for `workspaceId`, as a set of `valueHmac` (for matching stored rows). */
+  hmacsFor(workspaceId: string, identifiers: ErasedIdentifier[]): string[] {
+    return this.tombstonesFor(workspaceId, identifiers).map((tombstone) => tombstone.valueHmac);
+  }
+
+  /**
+   * Puts already-hashed tombstones back (erasure-ledger replay after a restore). Idempotent. Refuses tombstones made
+   * under another secret: mixing key ids makes `findBlocked` fail closed for the whole workspace, so the operator must
+   * restore the matching ERASURE_HMAC_SECRET instead.
+   */
+  async recordHashed(tx: NodePgDatabase, workspaceId: string, tombstones: HashedTombstone[]): Promise<number> {
+    if (tombstones.length === 0) {
+      return 0;
+    }
+    const keyId = fingerprint(this.requireSecret());
+    if (tombstones.some((tombstone) => tombstone.keyId !== keyId)) {
+      throw new Error('Ledger tombstones were made under a different ERASURE_HMAC_SECRET — refusing to replay them.');
+    }
+    await tx
+      .insert(erasedCustomerIdentifiers)
+      .values(tombstones.map((tombstone) => ({ workspaceId, kind: tombstone.kind, valueHmac: tombstone.valueHmac, keyId })))
+      .onConflictDoNothing();
+    return tombstones.length;
   }
 
   private requireSecret(): string {

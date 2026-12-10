@@ -30,6 +30,10 @@ const REQUIRED_IN_PRODUCTION: ReadonlyArray<keyof Env> = [
   'BRAYN_INTERNAL_CRON_SECRET',
   // Stage 10 customer erasure — without it erasure fails closed (503).
   'ERASURE_HMAC_SECRET',
+  // Doc 33 restore-safe erasure — without the ledger every erasure fails closed (503) and revocations are unrecorded;
+  // without the checkpoint a truncated ledger tail cannot be detected.
+  'ERASURE_LEDGER_DATABASE_URL',
+  'ERASURE_LEDGER_CHECKPOINT_DATABASE_URL',
 ];
 
 export function warnOnMissingProductionSecrets(env: Env, logger: StructuredLoggerService): void {
