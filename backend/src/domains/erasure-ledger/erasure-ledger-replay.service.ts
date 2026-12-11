@@ -76,7 +76,11 @@ export class ErasureLedgerReplayService {
     private readonly logger: StructuredLoggerService,
   ) {}
 
-  async replay(options: { apply: boolean; graceMs?: number }): Promise<ReplayReport> {
+  /**
+   * `acceptUnverified`: operator-only (never the gate) — event ids of membership revocations recorded before entries
+   * carried a key id, that matched no member here, which the operator has checked were made with the current secret.
+   */
+  async replay(options: { apply: boolean; graceMs?: number; acceptUnverified?: readonly string[] }): Promise<ReplayReport> {
     const status = await this.ledger.status({ graceMs: options.graceMs ?? 0 });
     if (!status.integrityOk) {
       throw new Error(
@@ -92,7 +96,12 @@ export class ErasureLedgerReplayService {
         continue;
       }
       try {
-        const result = await this.applyOne(entry, status.confirmations.has(entry.eventId), status.aborted.has(entry.eventId));
+        const result = await this.applyOne(
+          entry,
+          status.confirmations.has(entry.eventId),
+          status.aborted.has(entry.eventId),
+          options.acceptUnverified?.includes(entry.eventId) ?? false,
+        );
         report.outcomes.push({ eventId: entry.eventId, seq: entry.seq, kind: entry.body.kind, result });
         if (CONFIRMED_BY_REPLAY.includes(result)) await this.ledger.confirm(entry.eventId);
       } catch (error) {
@@ -110,7 +119,7 @@ export class ErasureLedgerReplayService {
   }
 
   /** Applies one entry with its marker, in one transaction. */
-  async applyOne(entry: StoredErasureLedgerEntry, confirmed: boolean, aborted = false): Promise<ReplayResult> {
+  async applyOne(entry: StoredErasureLedgerEntry, confirmed: boolean, aborted = false, acceptUnverified = false): Promise<ReplayResult> {
     const body = entry.body;
     const mark = (note: string | null) => this.database.transaction((tx) => this.ledger.markApplied(tx, entry, 'replay', note));
     const markIn = (tx: NodePgDatabase) => this.ledger.markApplied(tx, entry, 'replay');
@@ -227,6 +236,26 @@ export class ErasureLedgerReplayService {
         });
 
       case 'membership_revocation':
+        if (!this.ledger.hasSubjectSecret()) {
+          // Without the secret no member can be matched, and settling the entry as `subject_absent` would let a
+          // revoked member back in. Fail closed: replay stops here and the restore gate stays closed.
+          this.logger.event('error', 'Membership revocation replay refused: ERASURE_HMAC_SECRET is not configured', 'ErasureLedgerReplay', {
+            eventId: entry.eventId,
+            workspaceId: body.workspaceId,
+          });
+          throw new Error(`Ledger entry ${entry.eventId} needs ERASURE_HMAC_SECRET to be replayed; refusing to skip it.`);
+        }
+        if (body.keyId !== undefined && body.keyId !== this.ledger.subjectKeyId()) {
+          // Recorded under another secret (rotated, or another backend configured differently): no member could match,
+          // and `subject_absent` would let a revoked member back in. Fail closed. Key ids are fingerprints, not secrets.
+          this.logger.event('error', 'Membership revocation replay refused: recorded under a different ERASURE_HMAC_SECRET', 'ErasureLedgerReplay', {
+            eventId: entry.eventId,
+            workspaceId: body.workspaceId,
+            entryKeyId: body.keyId,
+            configuredKeyId: this.ledger.subjectKeyId(),
+          });
+          throw new Error(`Ledger entry ${entry.eventId} was recorded under a different ERASURE_HMAC_SECRET; refusing to skip it.`);
+        }
         return this.database.transaction(async (tx) => {
           // Same bounded workspace-row lock as WorkspaceMembershipService, so owner counts are read consistently.
           await lockWithin(tx, WORKSPACE_LOCK_WAIT_MS, 'workspace-membership', () =>
@@ -238,6 +267,20 @@ export class ErasureLedgerReplayService {
             .where(eq(workspaceMemberships.workspaceId, body.workspaceId));
           const subject = members.find((member) => this.ledger.subjectHmac(body.workspaceId, member.userId) === body.subjectHmac);
           const changesRole = body.action === 'removed' || subject?.role === body.fromRole;
+          if (!subject && body.keyId === undefined) {
+            // Legacy entry without a key id: no match may only mean another secret. Settled only by an operator.
+            if (!acceptUnverified) {
+              this.logger.event('error', 'Membership revocation replay refused: legacy entry without a key id matched no member', 'ErasureLedgerReplay', {
+                eventId: entry.eventId,
+                workspaceId: body.workspaceId,
+              });
+              throw new Error(
+                `Ledger entry ${entry.eventId} has no key id and matched no member; it cannot be verified against ERASURE_HMAC_SECRET. An operator must confirm it (erasure-ledger replay --apply --accept-unverified ${entry.eventId}).`,
+              );
+            }
+            await this.ledger.markApplied(tx, entry, 'replay', 'subject_absent_unverified_operator');
+            return 'subject_absent' as const;
+          }
           if (!subject || !changesRole) {
             await this.ledger.markApplied(tx, entry, 'replay', 'subject_absent');
             return 'subject_absent' as const;

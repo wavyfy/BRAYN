@@ -29,6 +29,7 @@ import { PostgresErasureLedgerSink, type ErasureLedgerSink } from '../erasure-le
 import { AiGatewayService } from './ai-gateway.service';
 import { AI_PROVIDER, type AiCredential, type AiGenerateRequest } from './ai-provider.interface';
 import { WorkspaceAiCredentialService } from './workspace-ai-credential.service';
+import { assertLoopbackDatabaseUrl } from '../../test-support/assert-loopback-database';
 
 vi.mock('@clerk/backend', () => ({ verifyToken: vi.fn(async (token: string) => ({ sub: token })) }));
 
@@ -162,8 +163,8 @@ describe('BYOK key retirement survives a database restore (real DB, erasure ledg
   });
 
   beforeAll(async () => {
-    const appUrl = process.env.DATABASE_URL;
-    if (!appUrl) throw new Error('DATABASE_URL is not configured — this integration test requires a disposable database.');
+    // First statement: nothing below (database creation, ledger tables, unfiltered marker deletion) runs elsewhere.
+    const appUrl = assertLoopbackDatabaseUrl(process.env.DATABASE_URL);
     ledgerUrl = await siblingDatabase(appUrl, 'erasure_ledger');
     const env = {
       ERASURE_LEDGER_DATABASE_URL: ledgerUrl,

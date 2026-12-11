@@ -9,9 +9,9 @@ import type { Env } from '../../config/env.schema';
 import { DatabaseService } from '../../database/database.service';
 import { lockWithin } from '../../database/lock-wait';
 import { erasureLedgerApplied } from '../../database/schema/erasure-ledger-applied';
-import type { HashedTombstone } from '../commerce/erased-identifier.service';
+import { fingerprint, type HashedTombstone } from '../commerce/erased-identifier.service';
 import type { ErasureTransactionOptions } from '../integration/erasure-transaction-hook';
-import { verifyChain, type ChainProblem, type ErasureLedgerBody, type ErasureLedgerEntry, type StoredErasureLedgerEntry } from './erasure-ledger.entry';
+import { ERASURE_KINDS, verifyChain, type ChainProblem, type ErasureLedgerBody, type ErasureLedgerKind, type ErasureLedgerEntry, type StoredErasureLedgerEntry } from './erasure-ledger.entry';
 import type { ErasureLedgerSink, LedgerHead, LedgerHeadCheckpointStore } from './erasure-ledger.sink';
 
 export const ERASURE_LEDGER_SINK = Symbol('ERASURE_LEDGER_SINK');
@@ -49,6 +49,12 @@ export interface LedgerStatus {
   /** Younger than the grace period, not yet marked: most likely still committing. */
   pending: StoredErasureLedgerEntry[];
   /**
+   * The erasures among `pending` (not `tombstones`: those are in effect wherever their erasure is). After a restore one
+   * may be an erasure that committed but was never confirmed, so its data is back here: the gate does not open on its
+   * first reconciliation until these are marked (committed elsewhere) or old enough to replay.
+   */
+  pendingErasures: StoredErasureLedgerEntry[];
+  /**
    * In effect here (marker without a note) but not confirmed in the ledger (a crash after commit): confirmation can be
    * repaired. A marker with a note records an entry that had no effect here (skipped, aborted, subject absent) and is
    * never confirmed, or a later restore would apply it as committed.
@@ -68,6 +74,9 @@ export interface LedgerStatus {
   /** Retirements this database decided rolled back (marker note `aborted`) whose abort the ledger does not hold yet. */
   abortsToRecord: StoredErasureLedgerEntry[];
 }
+
+/** Erasure kinds whose unmarked, not-yet-due intent keeps a not-yet-reconciled gate closed (see `pendingErasures`). */
+const PENDING_BLOCKS_OPENING: readonly ErasureLedgerKind[] = ERASURE_KINDS.filter((kind) => kind !== 'tombstones');
 
 /** Keyed hash of a member's user id for a revocation entry (the ledger never stores the id itself). */
 export function revocationSubjectHmac(secret: string, workspaceId: string, userId: string): string {
@@ -313,6 +322,17 @@ export class ErasureLedgerService implements OnModuleDestroy {
     }
   }
 
+  /** Whether ERASURE_HMAC_SECRET is set (membership revocations can be recorded and replayed). */
+  hasSubjectSecret(): boolean {
+    return Boolean(this.config.get('ERASURE_HMAC_SECRET', { infer: true }));
+  }
+
+  /** Non-secret id of the configured ERASURE_HMAC_SECRET (`keyId` of membership revocations), or null when missing. */
+  subjectKeyId(): string | null {
+    const secret = this.config.get('ERASURE_HMAC_SECRET', { infer: true });
+    return secret ? fingerprint(secret) : null;
+  }
+
   /** The keyed hash of a member's user id, or null when ERASURE_HMAC_SECRET is missing. */
   subjectHmac(workspaceId: string, userId: string): string | null {
     const secret = this.config.get('ERASURE_HMAC_SECRET', { infer: true });
@@ -389,6 +409,7 @@ export class ErasureLedgerService implements OnModuleDestroy {
       restoreDetected,
       unapplied: missing.filter(due),
       pending: missing.filter((entry) => !due(entry)),
+      pendingErasures: missing.filter((entry) => !due(entry) && PENDING_BLOCKS_OPENING.includes(entry.body.kind)),
       unconfirmedApplied: entries.filter((entry) => inEffect.has(entry.eventId) && !confirmations.has(entry.eventId)).map((entry) => entry.eventId),
       confirmations,
       aborted,
