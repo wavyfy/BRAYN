@@ -17,28 +17,20 @@ import { ErasureLedgerService } from './erasure-ledger.service';
  * - older unconfirmed intents (a crash between intent and commit): replayed (erasures) or closed out (revocations)
  *   while open; they were never reported as done.
  * - markers without a confirmation (a crash after commit): confirmations repaired.
- * - erasure intents younger than the grace period and not marked here: until this process has reconciled once, they
- *   keep the gate closed too (one may be an erasure that committed but was never confirmed, whose data a restore put
- *   back). Re-checked every PENDING_RECHECK_MS until each is marked (it committed) or old enough to replay, so the
- *   grace period still protects an erasure in flight on another instance, and ERASURE_LEDGER_GATE_INTERVAL_MS=0 cannot
- *   leave the gate waiting.
+ * - AI key retirements not in effect here and not known to have rolled back: stays closed and applies them. On the
+ *   first reconciliation after start even a young one counts (a restore always restarts every instance, see doc 33
+ *   recovery protocol), so a restored key is never usable; later passes leave young ones to the grace period so a
+ *   change still committing on another instance is not raced.
  *
  * A ledger that cannot be read at boot keeps the gate closed; later, a read failure keeps the last state (logged).
- * Re-checked every ERASURE_LEDGER_GATE_INTERVAL_MS (0: at boot only, plus the one-off re-checks above). Without a
- * ledger the gate is `disabled` (open), except where recovery is enforced (ErasureLedgerGateState).
+ * Re-checked every ERASURE_LEDGER_GATE_INTERVAL_MS (0: at boot only). Without a ledger the gate is `disabled` (open).
  */
-/** How often a not-yet-reconciled gate looks again at erasures still in flight. */
-export const PENDING_RECHECK_MS = 5_000;
-
 @Injectable()
 export class ErasureLedgerGateService implements OnModuleDestroy {
   private timer: NodeJS.Timeout | null = null;
   private running: Promise<void> | null = null;
   /** True after the first successful reconciliation of this process. */
   private reconciled = false;
-  /** One-off re-check for the next look at erasures still in flight. */
-  private settleTimer: NodeJS.Timeout | null = null;
-  private settleAt = 0;
 
   constructor(
     private readonly ledger: ErasureLedgerService,
@@ -50,11 +42,6 @@ export class ErasureLedgerGateService implements OnModuleDestroy {
 
   /** Called once from main.ts before the server listens (never in tests or operator scripts). */
   start(): void {
-    this.logger.event('log', `Restore-safe recovery ${this.gate.enforced ? 'enforced' : 'not enforced'}`, 'ErasureLedgerGate', {
-      enforced: this.gate.enforced,
-      reason: this.gate.enforcementReason,
-    });
-    if (this.blockedByMissingPrerequisites()) return;
     if (!this.ledger.isConfigured()) {
       this.gate.set('disabled', 'no erasure ledger configured');
       return;
@@ -70,7 +57,6 @@ export class ErasureLedgerGateService implements OnModuleDestroy {
 
   onModuleDestroy(): void {
     if (this.timer) clearInterval(this.timer);
-    if (this.settleTimer) clearTimeout(this.settleTimer);
   }
 
   /** One reconciliation pass; concurrent calls share the running pass. */
@@ -81,34 +67,11 @@ export class ErasureLedgerGateService implements OnModuleDestroy {
     return this.running;
   }
 
-  /**
-   * What restore-safe recovery needs to work, by setting name (never a value). In production a missing one keeps the
-   * gate closed for good: without the ledger nothing can be reconciled, without the checkpoint a cut ledger tail
-   * passes verification, without ERASURE_HMAC_SECRET membership revocations can be neither recorded nor replayed.
-   */
-  missingPrerequisites(): string[] {
-    return [
-      ...(this.ledger.isConfigured() ? [] : ['ERASURE_LEDGER_DATABASE_URL']),
-      ...(this.ledger.hasCheckpoint() ? [] : ['ERASURE_LEDGER_CHECKPOINT_DATABASE_URL']),
-      ...(this.config.get('ERASURE_HMAC_SECRET', { infer: true }) ? [] : ['ERASURE_HMAC_SECRET']),
-    ];
-  }
-
-  /** Production with a missing prerequisite: closes the gate (never opens it) and logs which settings are missing. */
-  private blockedByMissingPrerequisites(): boolean {
-    if (!this.gate.enforced) return false;
-    const missing = this.missingPrerequisites();
-    if (missing.length === 0) return false;
-    this.gate.set('closed', 'restore-safe recovery is not configured');
-    this.logger.event('error', 'Restore-safe recovery prerequisites missing; application kept closed', 'ErasureLedgerGate', { missing });
-    return true;
-  }
-
   private async reconcile(): Promise<void> {
-    if (this.blockedByMissingPrerequisites()) return;
     const graceMs = this.config.get('ERASURE_LEDGER_GRACE_MS', { infer: true });
+    const retirementGraceMs = this.reconciled ? graceMs : 0;
     try {
-      let status = await this.ledger.status({ graceMs });
+      let status = await this.ledger.status({ graceMs, retirementGraceMs });
       if (!status.integrityOk) {
         this.gate.set('closed', 'erasure ledger failed verification');
         this.logger.event('error', 'Erasure ledger failed verification; application kept closed', 'ErasureLedgerGate', {
@@ -123,29 +86,25 @@ export class ErasureLedgerGateService implements OnModuleDestroy {
         this.logger.event('warn', 'Restore detected: confirmed ledger entries missing here', 'ErasureLedgerGate', {
           missing: status.restoreDetected.length,
         });
+      } else if (status.unresolvedRetirements.length > 0) {
+        this.gate.set('closed', 'AI key retirements to apply before opening');
+        this.logger.event('warn', 'Unresolved AI key retirements not in effect here', 'ErasureLedgerGate', {
+          missing: status.unresolvedRetirements.length,
+        });
       }
       for (const eventId of status.unconfirmedApplied) await this.ledger.confirm(eventId);
       if (status.unapplied.length > 0) {
-        const report = await this.replay.replay({ apply: true, graceMs });
+        const report = await this.replay.replay({ apply: true, graceMs, retirementGraceMs });
         if (report.failed) {
           this.logger.event('error', 'Erasure-ledger replay stopped; application kept in its current state', 'ErasureLedgerGate', {
             eventId: report.failed.eventId,
             remaining: report.remaining,
           });
         }
-        status = await this.ledger.status({ graceMs });
+        status = await this.ledger.status({ graceMs, retirementGraceMs });
       }
-      if (!status.integrityOk || status.restoreDetected.length > 0) {
+      if (!status.integrityOk || status.restoreDetected.length > 0 || status.unresolvedRetirements.length > 0) {
         this.gate.set('closed', 'reconciliation incomplete');
-        return;
-      }
-      if (!this.reconciled && status.pendingErasures.length > 0) {
-        this.gate.set('closed', 'waiting for erasures in flight to commit or reach the grace period');
-        const due = Math.min(...status.pendingErasures.map((entry) => Date.parse(entry.recordedAt))) + graceMs + 1_000;
-        this.logger.event('warn', 'Erasures in flight not in effect here; application kept closed until they resolve', 'ErasureLedgerGate', {
-          pending: status.pendingErasures.length,
-        });
-        this.scheduleRecheck(Math.min(due, Date.now() + PENDING_RECHECK_MS));
         return;
       }
       this.reconciled = true;
@@ -156,20 +115,5 @@ export class ErasureLedgerGateService implements OnModuleDestroy {
         state: this.gate.current.state,
       });
     }
-  }
-
-  /** One re-check at `at` (or the earlier one already scheduled); independent of ERASURE_LEDGER_GATE_INTERVAL_MS. */
-  private scheduleRecheck(at: number): void {
-    if (this.settleTimer) {
-      if (this.settleAt <= at) return;
-      clearTimeout(this.settleTimer);
-    }
-    this.settleAt = at;
-    const wait = Math.max(1_000, at - Date.now());
-    this.settleTimer = setTimeout(() => {
-      this.settleTimer = null;
-      void this.check();
-    }, wait);
-    this.settleTimer.unref();
   }
 }

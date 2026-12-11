@@ -23,6 +23,8 @@ import { AI_PROVIDER, AiProviderFailure, type AiCredential, type AiFailureKind, 
 const OPENAI_KEY_SHAPE = /^sk-[A-Za-z0-9_-]{20,256}$/;
 
 const CHANGED_WHILE_SAVING = 'The AI key changed while this was being saved. Reload and try again.';
+/** Fail-closed: a key is only retired once the retirement is durably recorded, so a restore cannot bring it back. */
+const NOT_RECORDED = 'The AI key could not be changed right now because BRAYN could not record the change safely. Nothing was changed. Try again in a few minutes.';
 
 const VALIDATION_MESSAGES: Record<AiFailureKind, string> = {
   invalid_key: 'OpenAI rejected this API key. Check that it is correct, active and not expired.',
@@ -122,7 +124,8 @@ export class WorkspaceAiCredentialService {
 
   /**
    * Validates, encrypts and stores (or replaces) the workspace key. A first key is a plain insert. Replacing a key
-   * retires the old one: the retirement (row id + the version being replaced) is recorded in the erasure ledger first,
+   * retires the old one: the retirement (row id + the version being replaced) is durably recorded in the erasure ledger
+   * first (503 and no change if it cannot be),
    * then the row is overwritten only if it is still that version (version + 1), so a restore of an older backup can
    * delete the retired key again (ErasureLedgerReplayService). A concurrent change makes this fail with a conflict.
    */
@@ -150,7 +153,7 @@ export class WorkspaceAiCredentialService {
         .returning({ id: workspaceAiCredentials.id });
       if (inserted.length === 0) throw new ConflictError(CHANGED_WHILE_SAVING);
     } else {
-      await this.ledger.runRevocation(
+      await this.ledger.runRetirement(
         { kind: 'ai_credential_revocation', workspaceId, credentialId: existing.id, version: existing.version, action: 'replaced' },
         (mark) =>
           this.database.transaction(async (tx) => {
@@ -169,6 +172,7 @@ export class WorkspaceAiCredentialService {
             if (replaced.length === 0) throw new ConflictError(CHANGED_WHILE_SAVING);
             await mark(tx);
           }),
+        NOT_RECORDED,
       );
     }
     this.logger.event('log', 'Workspace AI credential saved', 'WorkspaceAiCredentialService', { workspaceId, model });
@@ -198,13 +202,14 @@ export class WorkspaceAiCredentialService {
 
   /**
    * Revoke = delete: no ciphertext survives, and AI features turn off immediately for new requests. Recorded in the
-   * erasure ledger first (row id + version), so a restore of an older backup deletes the key again. A re-added key
+   * erasure ledger first (row id + version; 503 and no change if it cannot be), so a restore of an older backup deletes
+   * the key again. A re-added key
    * gets a new row id and is never touched by that replay.
    */
   async revoke(workspaceId: string): Promise<void> {
     const existing = await this.row(workspaceId);
     if (!existing) return;
-    await this.ledger.runRevocation(
+    await this.ledger.runRetirement(
       { kind: 'ai_credential_revocation', workspaceId, credentialId: existing.id, version: existing.version, action: 'revoked' },
       (mark) =>
         this.database.transaction(async (tx) => {
@@ -223,6 +228,7 @@ export class WorkspaceAiCredentialService {
             .where(eq(workspaceAiCredentials.workspaceId, workspaceId));
           if (other) throw new ConflictError(CHANGED_WHILE_SAVING);
         }),
+      NOT_RECORDED,
     );
     this.logger.event('log', 'Workspace AI credential revoked', 'WorkspaceAiCredentialService', { workspaceId });
   }

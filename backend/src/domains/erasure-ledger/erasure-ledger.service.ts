@@ -1,15 +1,16 @@
 import { createHmac, randomUUID } from 'node:crypto';
 import { Inject, Injectable, OnModuleDestroy, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { eq } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { ServiceUnavailableError } from '../../common/errors/app-error';
 import { StructuredLoggerService } from '../../common/logging/structured-logger.service';
 import type { Env } from '../../config/env.schema';
 import { DatabaseService } from '../../database/database.service';
 import { erasureLedgerApplied } from '../../database/schema/erasure-ledger-applied';
-import { fingerprint, type HashedTombstone } from '../commerce/erased-identifier.service';
+import type { HashedTombstone } from '../commerce/erased-identifier.service';
 import type { ErasureTransactionOptions } from '../integration/erasure-transaction-hook';
-import { ERASURE_KINDS, verifyChain, type ChainProblem, type ErasureLedgerBody, type ErasureLedgerKind, type ErasureLedgerEntry, type StoredErasureLedgerEntry } from './erasure-ledger.entry';
+import { verifyChain, type ChainProblem, type ErasureLedgerBody, type ErasureLedgerEntry, type StoredErasureLedgerEntry } from './erasure-ledger.entry';
 import type { ErasureLedgerSink, LedgerHead, LedgerHeadCheckpointStore } from './erasure-ledger.sink';
 
 export const ERASURE_LEDGER_SINK = Symbol('ERASURE_LEDGER_SINK');
@@ -32,19 +33,17 @@ export interface LedgerStatus {
   unapplied: StoredErasureLedgerEntry[];
   /** Younger than the grace period, not yet marked: most likely still committing. */
   pending: StoredErasureLedgerEntry[];
-  /**
-   * The erasures among `pending` (not `tombstones`: those are in effect wherever their erasure is). After a restore one
-   * may be an erasure that committed but was never confirmed, so its data is back here: the gate does not open on its
-   * first reconciliation until these are marked (committed elsewhere) or old enough to replay.
-   */
-  pendingErasures: StoredErasureLedgerEntry[];
   /** In effect here but not confirmed in the ledger (a crash after commit): confirmation can be repaired. */
   unconfirmedApplied: string[];
   confirmations: Set<string>;
+  /** Intents a `revocation_aborted` record says never committed. */
+  aborted: Set<string>;
+  /**
+   * AI key retirements not in effect here, not known to have rolled back, and older than `retirementGraceMs`: they
+   * must be applied before the gate opens (a restore, or a crash after the intent). Included in `unapplied`.
+   */
+  unresolvedRetirements: StoredErasureLedgerEntry[];
 }
-
-/** Erasure kinds whose unmarked, not-yet-due intent keeps a not-yet-reconciled gate closed (see `pendingErasures`). */
-const PENDING_BLOCKS_OPENING: readonly ErasureLedgerKind[] = ERASURE_KINDS.filter((kind) => kind !== 'tombstones');
 
 /** Keyed hash of a member's user id for a revocation entry (the ledger never stores the id itself). */
 export function revocationSubjectHmac(secret: string, workspaceId: string, userId: string): string {
@@ -150,7 +149,7 @@ export class ErasureLedgerService implements OnModuleDestroy {
    * really changed something; only then is it confirmed (and so ever replayed). Never blocked by the ledger.
    */
   async runRevocation<T>(
-    body: Extract<ErasureLedgerBody, { kind: 'integration_revocation' | 'membership_revocation' | 'ai_credential_revocation' }>,
+    body: Extract<ErasureLedgerBody, { kind: 'integration_revocation' | 'membership_revocation' }>,
     perform: (mark: (tx: NodePgDatabase) => Promise<void>) => Promise<T>,
   ): Promise<T> {
     const entry: ErasureLedgerEntry = { eventId: `${body.kind}:${randomUUID()}`, recordedAt: new Date().toISOString(), body };
@@ -173,15 +172,77 @@ export class ErasureLedgerService implements OnModuleDestroy {
     return result;
   }
 
-  /** Whether ERASURE_HMAC_SECRET is set (membership revocations can be recorded and replayed). */
-  hasSubjectSecret(): boolean {
-    return Boolean(this.config.get('ERASURE_HMAC_SECRET', { infer: true }));
+  /**
+   * A retirement that must survive a restore (an AI key revoked or replaced). Unlike runRevocation it is fail-closed
+   * and settles its own outcome in the ledger, so a restore can never silently bring the retired key back:
+   *
+   * 1. the intent is appended first; if the ledger cannot record it, nothing changes and the caller gets 503
+   *    (`refusedMessage`);
+   * 2. `perform` calls `mark(tx)` inside its transaction only if it changed something;
+   * 3. committed with a mark: confirmed. Finished without a change: an abort record. Failed: this database is asked
+   *    whether the marker committed (confirm) or not (abort record). If that cannot be told, or the record cannot be
+   *    written, the intent stays unresolved, and an unresolved retirement is applied by replay (fail-safe: the worst
+   *    case retires a key the caller was retiring anyway).
+   */
+  async runRetirement<T>(
+    body: Extract<ErasureLedgerBody, { kind: 'ai_credential_revocation' }>,
+    perform: (mark: (tx: NodePgDatabase) => Promise<void>) => Promise<T>,
+    refusedMessage: string,
+  ): Promise<T> {
+    const entry: ErasureLedgerEntry = { eventId: `${body.kind}:${randomUUID()}`, recordedAt: new Date().toISOString(), body };
+    let stored: StoredErasureLedgerEntry;
+    try {
+      stored = await this.append(entry);
+    } catch (error) {
+      if (error instanceof ServiceUnavailableError) throw new ServiceUnavailableError(refusedMessage);
+      throw error;
+    }
+    let marked = false;
+    let result: T;
+    try {
+      result = await perform(async (tx) => {
+        marked = true;
+        await this.markApplied(tx, stored, 'live');
+      });
+    } catch (error) {
+      await this.settleFailed(stored);
+      throw error;
+    }
+    if (marked) await this.confirm(stored.eventId);
+    else await this.recordAborted(stored);
+    return result;
   }
 
-  /** Non-secret id of the configured ERASURE_HMAC_SECRET (`keyId` of membership revocations), or null when missing. */
-  subjectKeyId(): string | null {
-    const secret = this.config.get('ERASURE_HMAC_SECRET', { infer: true });
-    return secret ? fingerprint(secret) : null;
+  /** After `perform` failed: its marker commits only with its change, so this database says which way it went. */
+  private async settleFailed(stored: StoredErasureLedgerEntry): Promise<void> {
+    let committed: boolean;
+    try {
+      const rows = await this.database.client
+        .select({ eventId: erasureLedgerApplied.eventId })
+        .from(erasureLedgerApplied)
+        .where(eq(erasureLedgerApplied.eventId, stored.eventId));
+      committed = rows.length > 0;
+    } catch {
+      this.logger.event('warn', 'Retirement outcome unknown; replay will apply it', 'ErasureLedger', { eventId: stored.eventId });
+      return;
+    }
+    if (committed) await this.confirm(stored.eventId);
+    else await this.recordAborted(stored);
+  }
+
+  /** Best effort: without this record the intent stays unresolved and replay applies it. */
+  private async recordAborted(stored: StoredErasureLedgerEntry): Promise<void> {
+    try {
+      await this.append({
+        eventId: `${stored.eventId}:aborted`,
+        recordedAt: new Date().toISOString(),
+        body: { kind: 'revocation_aborted', workspaceId: stored.body.workspaceId, forEventId: stored.eventId },
+      });
+    } catch {
+      this.logger.event('warn', 'Rolled-back retirement not recorded as aborted; replay will apply it', 'ErasureLedger', {
+        eventId: stored.eventId,
+      });
+    }
   }
 
   /** The keyed hash of a member's user id, or null when ERASURE_HMAC_SECRET is missing. */
@@ -216,7 +277,7 @@ export class ErasureLedgerService implements OnModuleDestroy {
   }
 
   /** Reads the ledger, confirmations and checkpoint, and compares them with this database's markers. Read-only. */
-  async status(options: { graceMs: number; now?: Date }): Promise<LedgerStatus> {
+  async status(options: { graceMs: number; now?: Date; retirementGraceMs?: number }): Promise<LedgerStatus> {
     if (!this.sink) {
       throw new ServiceUnavailableError('The erasure ledger is not configured.');
     }
@@ -235,6 +296,19 @@ export class ErasureLedgerService implements OnModuleDestroy {
     const cutoff = (options.now ?? new Date()).getTime() - options.graceMs;
     const missing = entries.filter((entry) => !marked.has(entry.eventId));
     const restoreDetected = missing.filter((entry) => confirmations.has(entry.eventId));
+    const aborted = new Set(entries.flatMap((entry) => (entry.body.kind === 'revocation_aborted' ? [entry.body.forEventId] : [])));
+    // An AI key retirement is applied unless known to have rolled back, so a restore cannot bring the key back.
+    // At first reconciliation after start (retirementGraceMs 0) even a young one is applied before the gate opens.
+    const retirementCutoff = (options.now ?? new Date()).getTime() - (options.retirementGraceMs ?? options.graceMs);
+    const unresolvedRetirements = missing.filter(
+      (entry) =>
+        entry.body.kind === 'ai_credential_revocation' &&
+        !aborted.has(entry.eventId) &&
+        !confirmations.has(entry.eventId) &&
+        Date.parse(entry.recordedAt) <= retirementCutoff,
+    );
+    const due = (entry: StoredErasureLedgerEntry) =>
+      confirmations.has(entry.eventId) || Date.parse(entry.recordedAt) <= cutoff || unresolvedRetirements.includes(entry);
     return {
       integrityOk: chain.problems.length === 0 && !chain.headMismatch && markersMissingFromLedger.length === 0,
       chainProblems: chain.problems,
@@ -244,13 +318,12 @@ export class ErasureLedgerService implements OnModuleDestroy {
       markersMissingFromLedger,
       total: entries.length,
       restoreDetected,
-      unapplied: missing.filter((entry) => confirmations.has(entry.eventId) || Date.parse(entry.recordedAt) <= cutoff),
-      pending: missing.filter((entry) => !confirmations.has(entry.eventId) && Date.parse(entry.recordedAt) > cutoff),
-      pendingErasures: missing.filter(
-        (entry) => !confirmations.has(entry.eventId) && Date.parse(entry.recordedAt) > cutoff && PENDING_BLOCKS_OPENING.includes(entry.body.kind),
-      ),
+      unapplied: missing.filter(due),
+      pending: missing.filter((entry) => !due(entry)),
       unconfirmedApplied: entries.filter((entry) => inEffect.has(entry.eventId) && !confirmations.has(entry.eventId)).map((entry) => entry.eventId),
       confirmations,
+      aborted,
+      unresolvedRetirements,
     };
   }
 }
