@@ -37,8 +37,12 @@ describe('Workspace BYOK AI credentials (HTTP, real guards, cipher and database)
   let db: DatabaseService;
   const createdWorkspaces: string[] = [];
   const createdClerkIds: string[] = [];
+  let previousClerkKey: string | undefined;
 
   beforeAll(async () => {
+    // The auth guard needs a configured provider key before it calls the (mocked) verifyToken; CI has none.
+    previousClerkKey = process.env.CLERK_SECRET_KEY;
+    process.env.CLERK_SECRET_KEY = 'test-secret';
     const ref = await Test.createTestingModule({ imports: [AppModule] }).overrideProvider(AI_PROVIDER).useValue(provider).compile();
     db = ref.get(DatabaseService);
     if (!db.isConfigured()) throw new Error('DATABASE_URL is not configured — this integration test requires a database.');
@@ -58,6 +62,8 @@ describe('Workspace BYOK AI credentials (HTTP, real guards, cipher and database)
     }
     if (createdClerkIds.length) await db.client.delete(users).where(inArray(users.clerkUserId, createdClerkIds));
     await app?.close();
+    if (previousClerkKey === undefined) delete process.env.CLERK_SECRET_KEY;
+    else process.env.CLERK_SECRET_KEY = previousClerkKey;
   });
 
   beforeEach(() => {
