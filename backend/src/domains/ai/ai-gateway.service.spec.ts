@@ -13,7 +13,7 @@ import type { WorkspaceAiCredentialService } from './workspace-ai-credential.ser
 import type { WorkspaceAiUsageService } from './workspace-ai-usage.service';
 
 const REQUEST = { workspaceId: 'ws_1', messages: [{ role: 'user' as const, content: 'secret prompt text' }], capability: 'test-cap' };
-const RESOLVED = { apiKey: 'sk-workspace-key-0000000000000000', model: 'gpt-5.6-luna', version: 7 };
+const RESOLVED = { apiKey: 'sk-workspace-key-0000000000000000', model: 'gpt-5.6-luna', id: 'cred_1', version: 7 };
 const RESULT: AiGenerateResult = {
   content: 'hello',
   model: 'gpt-5.6-luna',
@@ -44,7 +44,7 @@ describe('AiGatewayService (BYOK)', () => {
     expect(credentials.resolveForUse).toHaveBeenCalledWith('ws_1');
     expect(provider.generate).toHaveBeenCalledWith(REQUEST, { apiKey: RESOLVED.apiKey, model: RESOLVED.model });
     expect(usage.recordTokens).toHaveBeenCalledWith('ws_1', 10, 5);
-    expect(credentials.recordSuccess).toHaveBeenCalledWith('ws_1', 7);
+    expect(credentials.recordSuccess).toHaveBeenCalledWith(expect.objectContaining({ id: 'cred_1', version: 7 }));
     expect(release).toHaveBeenCalledTimes(1);
     expect(result).toMatchObject({ content: 'hello', latencyMs: expect.any(Number) });
   });
@@ -68,11 +68,11 @@ describe('AiGatewayService (BYOK)', () => {
     ['model_unavailable', AiCredentialInvalidError],
     ['quota_exceeded', AiQuotaExceededError],
     ['unavailable', ProviderError],
-  ] as const)('maps a %s failure, records it against the key version used, and releases the slot', async (kind, ErrorClass) => {
+  ] as const)('maps a %s failure, records it against the credential id and version used, and releases the slot', async (kind, ErrorClass) => {
     const { gateway, credentials, release } = setup({ provider: { generate: vi.fn(async () => Promise.reject(new AiProviderFailure(kind))) } });
 
     await expect(gateway.generate(REQUEST)).rejects.toBeInstanceOf(ErrorClass);
-    expect(credentials.recordFailure).toHaveBeenCalledWith('ws_1', 7, kind);
+    expect(credentials.recordFailure).toHaveBeenCalledWith(expect.objectContaining({ id: 'cred_1', version: 7 }), kind);
     expect(release).toHaveBeenCalledTimes(1);
   });
 

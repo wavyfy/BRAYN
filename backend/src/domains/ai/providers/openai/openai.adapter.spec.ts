@@ -3,6 +3,8 @@ import type { StructuredLoggerService } from '../../../../common/logging/structu
 import { ProviderError } from '../../../../common/errors/app-error';
 import { AiProviderFailure } from '../../ai-provider.interface';
 import { OpenAiAdapter } from './openai.adapter';
+import type { ConfigService } from '@nestjs/config';
+import type { Env } from '../../../../config/env.schema';
 
 const mockCreate = vi.fn();
 const mockRetrieve = vi.fn();
@@ -36,6 +38,11 @@ function makeLogger(): StructuredLoggerService {
   return { event: vi.fn() } as unknown as StructuredLoggerService;
 }
 
+const BASE_URL = 'https://api.openai.com/v1';
+function makeConfig(): ConfigService<Env, true> {
+  return { get: vi.fn((key: string) => (key === 'AI_OPENAI_BASE_URL' ? BASE_URL : undefined)) } as unknown as ConfigService<Env, true>;
+}
+
 const CRED = { apiKey: 'sk-test-workspace-key-0000000000', model: 'gpt-5.6-luna' };
 const request = { workspaceId: 'ws_1', messages: [{ role: 'user' as const, content: 'hi' }] };
 
@@ -47,25 +54,27 @@ describe('OpenAiAdapter', () => {
 
   it('builds a short-lived client per call with the workspace key, bounded timeout and no SDK retry', async () => {
     mockCreate.mockResolvedValue({ output_text: 'hello', model: 'gpt-5.6-luna' });
-    const adapter = new OpenAiAdapter(makeLogger());
+    const adapter = new OpenAiAdapter(makeLogger(), makeConfig());
     expect(mockConstructor).not.toHaveBeenCalled();
 
     await adapter.generate(request, CRED);
     await adapter.generate(request, { ...CRED, apiKey: 'sk-other-workspace-key-111111111' });
 
-    expect(mockConstructor).toHaveBeenNthCalledWith(1, { apiKey: CRED.apiKey, timeout: 30_000, maxRetries: 0 });
-    expect(mockConstructor).toHaveBeenNthCalledWith(2, { apiKey: 'sk-other-workspace-key-111111111', timeout: 30_000, maxRetries: 0 });
+    // Every env-defaulted SDK option is pinned: the configured endpoint only, no platform org/project/admin key, no SDK logging.
+    const pinned = { baseURL: BASE_URL, organization: null, project: null, adminAPIKey: null, webhookSecret: null, logLevel: 'off', timeout: 30_000, maxRetries: 0 };
+    expect(mockConstructor).toHaveBeenNthCalledWith(1, { apiKey: CRED.apiKey, ...pinned });
+    expect(mockConstructor).toHaveBeenNthCalledWith(2, { apiKey: 'sk-other-workspace-key-111111111', ...pinned });
   });
 
   it('uses the workspace credential model', async () => {
     mockCreate.mockResolvedValue({ output_text: 'hello', model: 'gpt-5.6-luna-mini' });
-    await new OpenAiAdapter(makeLogger()).generate(request, { ...CRED, model: 'gpt-5.6-luna-mini' });
+    await new OpenAiAdapter(makeLogger(), makeConfig()).generate(request, { ...CRED, model: 'gpt-5.6-luna-mini' });
     expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ model: 'gpt-5.6-luna-mini' }));
   });
 
   it('verify() checks the key against the model without generating', async () => {
     mockRetrieve.mockResolvedValue({ id: 'gpt-5.6-luna' });
-    await new OpenAiAdapter(makeLogger()).verify(CRED);
+    await new OpenAiAdapter(makeLogger(), makeConfig()).verify(CRED);
     expect(mockRetrieve).toHaveBeenCalledWith('gpt-5.6-luna');
     expect(mockCreate).not.toHaveBeenCalled();
   });
@@ -80,7 +89,7 @@ describe('OpenAiAdapter', () => {
     const openai = (await import('openai')) as unknown as Record<string, new (code?: string) => Error>;
     mockRetrieve.mockRejectedValue(new openai[name](code));
     const logger = makeLogger();
-    const error = await new OpenAiAdapter(logger).verify(CRED).catch((e: unknown) => e);
+    const error = await new OpenAiAdapter(logger, makeConfig()).verify(CRED).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(AiProviderFailure);
     expect((error as AiProviderFailure).kind).toBe(kind);
     expect((error as Error).message).not.toContain('sk-');
@@ -90,18 +99,18 @@ describe('OpenAiAdapter', () => {
   it('does not retry an exhausted-quota 429, but retries an ordinary rate limit', async () => {
     const openai = (await import('openai')) as unknown as Record<string, new (code?: string) => Error>;
     mockCreate.mockRejectedValueOnce(new openai.RateLimitError('insufficient_quota'));
-    await expect(new OpenAiAdapter(makeLogger()).generate(request, CRED)).rejects.toMatchObject({ kind: 'quota_exceeded' });
+    await expect(new OpenAiAdapter(makeLogger(), makeConfig()).generate(request, CRED)).rejects.toMatchObject({ kind: 'quota_exceeded' });
     expect(mockCreate).toHaveBeenCalledTimes(1);
 
     mockCreate.mockReset();
     mockCreate.mockRejectedValueOnce(new openai.RateLimitError('rate_limit_exceeded')).mockResolvedValueOnce({ output_text: 'ok', model: 'm' });
-    await expect(new OpenAiAdapter(makeLogger()).generate(request, CRED)).resolves.toMatchObject({ content: 'ok' });
+    await expect(new OpenAiAdapter(makeLogger(), makeConfig()).generate(request, CRED)).resolves.toMatchObject({ content: 'ok' });
     expect(mockCreate).toHaveBeenCalledTimes(2);
   });
 
   it('passes messages through as the Responses API input', async () => {
     mockCreate.mockResolvedValue({ output_text: 'hello', model: 'gpt-5.6-luna' });
-    const adapter = new OpenAiAdapter(makeLogger());
+    const adapter = new OpenAiAdapter(makeLogger(), makeConfig());
 
     await adapter.generate(request, CRED);
 
@@ -114,7 +123,7 @@ describe('OpenAiAdapter', () => {
       model: 'gpt-5.6-luna',
       usage: { input_tokens: 10, output_tokens: 4, total_tokens: 14 },
     });
-    const adapter = new OpenAiAdapter(makeLogger());
+    const adapter = new OpenAiAdapter(makeLogger(), makeConfig());
 
     const result = await adapter.generate(request, CRED);
 
@@ -128,7 +137,7 @@ describe('OpenAiAdapter', () => {
 
   it('omits usage when the OpenAI response reports none', async () => {
     mockCreate.mockResolvedValue({ output_text: 'hi', model: 'gpt-5.6-luna' });
-    const adapter = new OpenAiAdapter(makeLogger());
+    const adapter = new OpenAiAdapter(makeLogger(), makeConfig());
 
     const result = await adapter.generate(request, CRED);
 
@@ -138,7 +147,7 @@ describe('OpenAiAdapter', () => {
   it('turns an unclassified rejection into an unavailable failure, logging only the error type', async () => {
     mockCreate.mockRejectedValue(new Error('network reset'));
     const logger = makeLogger();
-    const adapter = new OpenAiAdapter(logger);
+    const adapter = new OpenAiAdapter(logger, makeConfig());
 
     await expect(adapter.generate(request, CRED)).rejects.toMatchObject({ kind: 'unavailable' });
     expect(logger.event).toHaveBeenCalledWith(
@@ -151,7 +160,7 @@ describe('OpenAiAdapter', () => {
 
   it('treats a response error field as unavailable without echoing it', async () => {
     mockCreate.mockResolvedValue({ error: { message: 'model overloaded' } });
-    const error = await new OpenAiAdapter(makeLogger()).generate(request, CRED).catch((e: unknown) => e);
+    const error = await new OpenAiAdapter(makeLogger(), makeConfig()).generate(request, CRED).catch((e: unknown) => e);
     expect(error).toMatchObject({ kind: 'unavailable' });
     expect((error as Error).message).not.toContain('overloaded');
   });
@@ -159,7 +168,7 @@ describe('OpenAiAdapter', () => {
   describe('tool calling (doc19 Phase 12 step 6)', () => {
     it('omits tools from the request when none are supplied (existing steps 1-5 behavior unchanged)', async () => {
       mockCreate.mockResolvedValue({ output_text: 'hello', model: 'gpt-5.6-luna' });
-      const adapter = new OpenAiAdapter(makeLogger());
+      const adapter = new OpenAiAdapter(makeLogger(), makeConfig());
 
       await adapter.generate(request, CRED);
 
@@ -169,7 +178,7 @@ describe('OpenAiAdapter', () => {
 
     it('maps AiToolDefinition[] to the Responses API function-tool shape', async () => {
       mockCreate.mockResolvedValue({ output_text: 'hello', model: 'gpt-5.6-luna' });
-      const adapter = new OpenAiAdapter(makeLogger());
+      const adapter = new OpenAiAdapter(makeLogger(), makeConfig());
 
       await adapter.generate({
         ...request,
@@ -197,7 +206,7 @@ describe('OpenAiAdapter', () => {
         model: 'gpt-5.6-luna',
         output: [{ type: 'function_call', call_id: 'call_1', name: 'get_thing', arguments: '{"id":"123"}' }],
       });
-      const adapter = new OpenAiAdapter(makeLogger());
+      const adapter = new OpenAiAdapter(makeLogger(), makeConfig());
 
       const result = await adapter.generate({
         ...request,
@@ -210,7 +219,7 @@ describe('OpenAiAdapter', () => {
 
     it('omits toolCalls from the result when the model returns only text', async () => {
       mockCreate.mockResolvedValue({ output_text: 'hi', model: 'gpt-5.6-luna', output: [] });
-      const adapter = new OpenAiAdapter(makeLogger());
+      const adapter = new OpenAiAdapter(makeLogger(), makeConfig());
 
       const result = await adapter.generate(request, CRED);
 
@@ -219,7 +228,7 @@ describe('OpenAiAdapter', () => {
 
     it('maps a tool result message to a function_call_output input item, replaying the prior function_call', async () => {
       mockCreate.mockResolvedValue({ output_text: 'final answer', model: 'gpt-5.6-luna' });
-      const adapter = new OpenAiAdapter(makeLogger());
+      const adapter = new OpenAiAdapter(makeLogger(), makeConfig());
 
       await adapter.generate({
         workspaceId: 'ws_1',
@@ -249,7 +258,7 @@ describe('OpenAiAdapter', () => {
 
       it('sends an OpenAI-valid encoded name, leaving already-valid names unchanged', async () => {
         mockCreate.mockResolvedValue({ output_text: 'ok', model: 'gpt-5.6-luna' });
-        const adapter = new OpenAiAdapter(makeLogger());
+        const adapter = new OpenAiAdapter(makeLogger(), makeConfig());
 
         await adapter.generate({ ...request, tools: dottedTools }, CRED);
 
@@ -264,7 +273,7 @@ describe('OpenAiAdapter', () => {
           model: 'gpt-5.6-luna',
           output: [{ type: 'function_call', call_id: 'call_1', name: 'recommendation-dismiss', arguments: '{}' }],
         });
-        const adapter = new OpenAiAdapter(makeLogger());
+        const adapter = new OpenAiAdapter(makeLogger(), makeConfig());
 
         const result = await adapter.generate({ ...request, tools: dottedTools }, CRED);
 
@@ -273,7 +282,7 @@ describe('OpenAiAdapter', () => {
 
       it('replays a prior dotted tool call in the history under its encoded name', async () => {
         mockCreate.mockResolvedValue({ output_text: 'done', model: 'gpt-5.6-luna' });
-        const adapter = new OpenAiAdapter(makeLogger());
+        const adapter = new OpenAiAdapter(makeLogger(), makeConfig());
 
         await adapter.generate({
           workspaceId: 'ws_1',
@@ -290,7 +299,7 @@ describe('OpenAiAdapter', () => {
       });
 
       it('refuses, without calling OpenAI, when two tool names would encode to the same OpenAI name', async () => {
-        const adapter = new OpenAiAdapter(makeLogger());
+        const adapter = new OpenAiAdapter(makeLogger(), makeConfig());
 
         await expect(
           adapter.generate({
@@ -309,7 +318,7 @@ describe('OpenAiAdapter', () => {
   it('never logs the workspace API key', async () => {
     mockCreate.mockRejectedValue(new Error('boom'));
     const logger = makeLogger();
-    await new OpenAiAdapter(logger).generate(request, { ...CRED, apiKey: 'sk-super-secret-value-0000000000' }).catch(() => undefined);
+    await new OpenAiAdapter(logger, makeConfig()).generate(request, { ...CRED, apiKey: 'sk-super-secret-value-0000000000' }).catch(() => undefined);
     expect(JSON.stringify((logger.event as ReturnType<typeof vi.fn>).mock.calls)).not.toContain('sk-super-secret-value');
   });
 });

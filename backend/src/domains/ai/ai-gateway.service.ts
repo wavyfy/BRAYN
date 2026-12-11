@@ -57,7 +57,7 @@ export class AiGatewayService {
       const result = await this.provider.generate(request, { apiKey: credential.apiKey, model: credential.model });
       const latencyMs = Date.now() - startedAt;
       if (result.usage) await this.usage.recordTokens(request.workspaceId, result.usage.inputTokens, result.usage.outputTokens);
-      await this.credentials.recordSuccess(request.workspaceId, credential.version);
+      await this.credentials.recordSuccess(credential);
       this.logger.event('log', 'AI request succeeded', 'AiGatewayService', {
         workspaceId: request.workspaceId,
         provider: result.provider,
@@ -85,7 +85,7 @@ export class AiGatewayService {
       });
 
       if (error instanceof AiProviderFailure) {
-        await this.credentials.recordFailure(request.workspaceId, credential.version, error.kind);
+        await this.credentials.recordFailure(credential, error.kind);
         throw toAppError(error.kind);
       }
       if (error instanceof AppError) {

@@ -299,7 +299,7 @@ describe('MerchantBusinessAnalystService — basic questions (no customerId)', (
     };
     const logger = new StructuredLoggerService();
     const credentials = {
-      resolveForUse: vi.fn(async () => ({ apiKey: 'sk-x', model: 'gpt-5.6-luna', version: 1 })),
+      resolveForUse: vi.fn(async () => ({ apiKey: 'sk-x', model: 'gpt-5.6-luna', id: 'cred_1', version: 1 })),
       recordSuccess: vi.fn(),
       recordFailure: vi.fn(),
     } as unknown as WorkspaceAiCredentialService;

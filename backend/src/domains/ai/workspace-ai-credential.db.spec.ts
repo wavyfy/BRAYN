@@ -9,7 +9,7 @@ import { StructuredLoggerService } from '../../common/logging/structured-logger.
 import { DatabaseService } from '../../database/database.service';
 import { canonicalCustomers } from '../../database/schema/canonical-customers';
 import { users } from '../../database/schema/users';
-import { workspaceAiCredentials, workspaceAiUsageDaily } from '../../database/schema/workspace-ai-credentials';
+import { aiCredentialCheckWindows, workspaceAiCredentials, workspaceAiUsageDaily } from '../../database/schema/workspace-ai-credentials';
 import { workspaceMemberships } from '../../database/schema/workspace-memberships';
 import { workspaces } from '../../database/schema/workspaces';
 import { AI_PROVIDER, AiProviderFailure, type AiCredential, type AiGenerateRequest } from './ai-provider.interface';
@@ -21,6 +21,7 @@ const KEY_A = 'sk-test-workspace-a-000000000000000001';
 const KEY_A2 = 'sk-test-workspace-a-000000000000000002';
 const KEY_B = 'sk-test-workspace-b-000000000000000003';
 const MODEL = 'gpt-5.6-luna';
+const ALT_MODEL = 'gpt-test-alt';
 
 /** Synthetic provider: keys containing "bad"/"quota" fail verification; generate is per-test. */
 const provider = {
@@ -38,18 +39,26 @@ describe('Workspace BYOK AI credentials (HTTP, real guards, cipher and database)
   const createdWorkspaces: string[] = [];
   const createdClerkIds: string[] = [];
   let previousClerkKey: string | undefined;
+  let previousModels: string | undefined;
+
+  /** One API instance (its own Nest app, config and in-memory state) over the shared database. */
+  async function makeApp() {
+    const ref = await Test.createTestingModule({ imports: [AppModule] }).overrideProvider(AI_PROVIDER).useValue(provider).compile();
+    const instance = ref.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
+    registerHttpLogging(instance.getHttpAdapter().getInstance(), new StructuredLoggerService());
+    await instance.init();
+    await instance.getHttpAdapter().getInstance().ready();
+    return { instance, db: ref.get(DatabaseService) };
+  }
 
   beforeAll(async () => {
     // The auth guard needs a configured provider key before it calls the (mocked) verifyToken; CI has none.
     previousClerkKey = process.env.CLERK_SECRET_KEY;
     process.env.CLERK_SECRET_KEY = 'test-secret';
-    const ref = await Test.createTestingModule({ imports: [AppModule] }).overrideProvider(AI_PROVIDER).useValue(provider).compile();
-    db = ref.get(DatabaseService);
+    previousModels = process.env.AI_SUPPORTED_MODELS;
+    process.env.AI_SUPPORTED_MODELS = ALT_MODEL;
+    ({ instance: app, db } = await makeApp());
     if (!db.isConfigured()) throw new Error('DATABASE_URL is not configured — this integration test requires a database.');
-    app = ref.createNestApplication<NestFastifyApplication>(new FastifyAdapter());
-    registerHttpLogging(app.getHttpAdapter().getInstance(), new StructuredLoggerService());
-    await app.init();
-    await app.getHttpAdapter().getInstance().ready();
   });
 
   afterAll(async () => {
@@ -60,10 +69,16 @@ describe('Workspace BYOK AI credentials (HTTP, real guards, cipher and database)
       await db.client.delete(workspaceMemberships).where(inArray(workspaceMemberships.workspaceId, createdWorkspaces));
       await db.client.delete(workspaces).where(inArray(workspaces.id, createdWorkspaces));
     }
-    if (createdClerkIds.length) await db.client.delete(users).where(inArray(users.clerkUserId, createdClerkIds));
+    if (createdClerkIds.length) {
+      const created = await db.client.select({ id: users.id }).from(users).where(inArray(users.clerkUserId, createdClerkIds));
+      if (created.length) await db.client.delete(aiCredentialCheckWindows).where(inArray(aiCredentialCheckWindows.userId, created.map((user) => user.id)));
+      await db.client.delete(users).where(inArray(users.clerkUserId, createdClerkIds));
+    }
     await app?.close();
     if (previousClerkKey === undefined) delete process.env.CLERK_SECRET_KEY;
     else process.env.CLERK_SECRET_KEY = previousClerkKey;
+    if (previousModels === undefined) delete process.env.AI_SUPPORTED_MODELS;
+    else process.env.AI_SUPPORTED_MODELS = previousModels;
   });
 
   beforeEach(() => {
@@ -213,6 +228,85 @@ describe('Workspace BYOK AI credentials (HTTP, real guards, cipher and database)
     const status = (await call('GET', provider$(ws.id), ws.tokens.owner)).json();
     expect(status).toMatchObject({ status: 'active', keyHint: '0002', lastErrorCode: null });
     expect((await ask(ws.id, ws.tokens.owner)).statusCode).toBe(201);
+  });
+
+  /** Holds the next provider call open; `fail()` rejects it with `kind`. */
+  function holdNextGenerate(kind: 'invalid_key' | 'permission_denied') {
+    let fail!: () => void;
+    provider.generate.mockImplementationOnce(() => new Promise((_resolve, reject) => (fail = () => reject(new AiProviderFailure(kind)))));
+    return () => fail();
+  }
+
+  it('revoke then re-add: a request on the revoked key failing does not mark the new key invalid', async () => {
+    const ws = await workspaceWith(['owner']);
+    await call('PUT', provider$(ws.id), ws.tokens.owner, { apiKey: KEY_A, model: MODEL });
+    const [before] = await db.client.select().from(workspaceAiCredentials).where(eq(workspaceAiCredentials.workspaceId, ws.id));
+
+    const fail = holdNextGenerate('invalid_key');
+    const inFlight = ask(ws.id, ws.tokens.owner);
+    await vi.waitFor(() => expect(provider.generate).toHaveBeenCalledTimes(1));
+    expect((await call('DELETE', provider$(ws.id), ws.tokens.owner)).statusCode).toBe(204);
+    expect((await call('PUT', provider$(ws.id), ws.tokens.owner, { apiKey: KEY_A2, model: MODEL })).statusCode).toBe(200);
+    const [after] = await db.client.select().from(workspaceAiCredentials).where(eq(workspaceAiCredentials.workspaceId, ws.id));
+    // The version number repeats after a revoke; the row id does not — that is what keeps the new key safe.
+    expect(after.version).toBe(before.version);
+    expect(after.id).not.toBe(before.id);
+    fail();
+    expect((await inFlight).statusCode).toBe(422);
+
+    expect((await call('GET', provider$(ws.id), ws.tokens.owner)).json()).toMatchObject({ status: 'active', keyHint: '0002', lastErrorCode: null });
+    expect((await ask(ws.id, ws.tokens.owner)).statusCode).toBe(201);
+  });
+
+  it('model change: a stale request on the old model failing does not mark the key invalid', async () => {
+    const ws = await workspaceWith(['owner']);
+    await call('PUT', provider$(ws.id), ws.tokens.owner, { apiKey: KEY_A, model: MODEL });
+
+    const fail = holdNextGenerate('permission_denied');
+    const inFlight = ask(ws.id, ws.tokens.owner);
+    await vi.waitFor(() => expect(provider.generate).toHaveBeenCalledTimes(1));
+    const patched = await call('PATCH', provider$(ws.id), ws.tokens.owner, { model: ALT_MODEL });
+    expect(patched.statusCode).toBe(200);
+    fail();
+    expect((await inFlight).statusCode).toBe(422);
+
+    expect((await call('GET', provider$(ws.id), ws.tokens.owner)).json()).toMatchObject({ status: 'active', model: ALT_MODEL, lastErrorCode: null });
+    expect((await ask(ws.id, ws.tokens.owner)).statusCode).toBe(201);
+    expect(provider.generate).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ model: ALT_MODEL }));
+  });
+
+  it('bounds live key checks per user across instances with Redis failing open, and fails closed before the provider', async () => {
+    const previousLimit = process.env.AI_CREDENTIAL_CHECKS_PER_HOUR;
+    process.env.AI_CREDENTIAL_CHECKS_PER_HOUR = '3';
+    const first = await makeApp();
+    const second = await makeApp();
+    try {
+      const ws = await workspaceWith(['owner']);
+      const check = (instance: NestFastifyApplication, url: string, method: 'POST' | 'PUT' = 'POST') =>
+        instance.inject({ method, url, headers: { authorization: `Bearer ${ws.tokens.owner}` }, payload: { apiKey: KEY_A, model: MODEL } });
+      provider.verify.mockClear();
+
+      // Three checks spread over two instances (validate, validate, save) use the whole hourly budget.
+      expect((await check(first.instance, `${provider$(ws.id)}/validate`)).statusCode).toBe(200);
+      expect((await check(second.instance, `${provider$(ws.id)}/validate`)).statusCode).toBe(200);
+      expect((await check(first.instance, provider$(ws.id), 'PUT')).statusCode).toBe(200);
+      // The fourth is refused on either instance, for validate, save and model change, without a provider call.
+      const refused = await check(second.instance, `${provider$(ws.id)}/validate`);
+      expect(refused.statusCode).toBe(429);
+      expect(refused.json().error.code).toBe('RATE_LIMITED');
+      expect((await check(first.instance, provider$(ws.id), 'PUT')).statusCode).toBe(429);
+      expect(
+        (await second.instance.inject({ method: 'PATCH', url: provider$(ws.id), headers: { authorization: `Bearer ${ws.tokens.owner}` }, payload: { model: ALT_MODEL } })).statusCode,
+      ).toBe(429);
+      expect(provider.verify).toHaveBeenCalledTimes(3);
+      // Normal AI use is not affected by the key-check budget.
+      expect((await ask(ws.id, ws.tokens.owner)).statusCode).toBe(201);
+    } finally {
+      await first.instance.close();
+      await second.instance.close();
+      if (previousLimit === undefined) delete process.env.AI_CREDENTIAL_CHECKS_PER_HOUR;
+      else process.env.AI_CREDENTIAL_CHECKS_PER_HOUR = previousLimit;
+    }
   });
 
   it('enforces the daily request limit and counts usage', async () => {

@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import OpenAI, {
   APIConnectionError,
   APIConnectionTimeoutError,
@@ -12,6 +13,7 @@ import type { Responses } from 'openai/resources/responses/responses';
 import { ProviderError } from '../../../../common/errors/app-error';
 import { withRetry } from '../../../../common/async/retry';
 import { StructuredLoggerService } from '../../../../common/logging/structured-logger.service';
+import type { Env } from '../../../../config/env.schema';
 import {
   AiProviderFailure,
   type AiCredential,
@@ -158,11 +160,29 @@ function isTransientOpenAiError(error: unknown): boolean {
 export class OpenAiAdapter implements AiProvider {
   readonly name = 'openai' as const;
 
-  constructor(private readonly logger: StructuredLoggerService) {}
+  constructor(
+    private readonly logger: StructuredLoggerService,
+    private readonly config: ConfigService<Env, true>,
+  ) {}
 
-  /** A client per call: the key belongs to one workspace and is never cached on this shared singleton. */
+  /**
+   * A client per call: the key belongs to one workspace and is never cached on this shared singleton. Every option the
+   * SDK would otherwise default from the process environment is set explicitly, so OPENAI_BASE_URL, OPENAI_ORG_ID,
+   * OPENAI_PROJECT_ID, OPENAI_ADMIN_KEY or OPENAI_LOG on a deployment can never redirect a merchant key, attach the
+   * platform's organisation/project to it, or log request details.
+   */
   private client(credential: AiCredential): OpenAI {
-    return new OpenAI({ apiKey: credential.apiKey, timeout: REQUEST_TIMEOUT_MS, maxRetries: 0 });
+    return new OpenAI({
+      apiKey: credential.apiKey,
+      baseURL: this.config.get('AI_OPENAI_BASE_URL', { infer: true }),
+      organization: null,
+      project: null,
+      adminAPIKey: null,
+      webhookSecret: null,
+      logLevel: 'off',
+      timeout: REQUEST_TIMEOUT_MS,
+      maxRetries: 0,
+    });
   }
 
   private fail(error: unknown, operation: string): never {

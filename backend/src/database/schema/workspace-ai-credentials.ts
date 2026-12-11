@@ -1,5 +1,6 @@
 import { date, integer, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { id, timestamps, workspaceId } from './columns';
+import { users } from './users';
 import { workspaces } from './workspaces';
 
 /**
@@ -10,8 +11,9 @@ import { workspaces } from './workspaces';
  * same scheme as `integrations.credentials`. The plaintext key is never stored, returned, logged or put in a
  * prompt; only `keyHint` (last four characters) is shown back to owners/admins.
  *
- * `version` increments on every key replacement: a request that started with an older key can never mark the
- * newer key invalid (rotation during in-flight requests). Revoke deletes the row, so no ciphertext survives.
+ * Failures are recorded against the exact credential a request used — row `id` AND `version`. `version` increments on
+ * every key replacement and model change; `id` is new after revoke + re-add (revoke deletes the row, so no
+ * ciphertext survives). A request that started earlier can therefore never mark the current credential invalid.
  */
 export const workspaceAiCredentials = pgTable(
   'workspace_ai_credentials',
@@ -46,4 +48,21 @@ export const workspaceAiUsageDaily = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.workspaceId, t.day] })],
+);
+
+/**
+ * Live credential checks (validate, save, model change) per user per UTC hour. Counted in PostgreSQL so the bound
+ * holds across API instances and does not depend on Redis (whose rate limiter fails open).
+ * shortcut: past windows are never pruned (one small row per user per active hour); add cleanup if it grows.
+ */
+export const aiCredentialCheckWindows = pgTable(
+  'ai_credential_check_windows',
+  {
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id),
+    windowStart: timestamp('window_start', { withTimezone: true }).notNull(),
+    checks: integer('checks').notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.windowStart] })],
 );

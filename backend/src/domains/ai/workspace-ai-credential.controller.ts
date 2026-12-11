@@ -32,13 +32,13 @@ export class WorkspaceAiCredentialController {
     return manage ? { ...status, usage: await this.usage.today(workspaceId) } : status;
   }
 
-  /** Checks a key without saving it. Rate-limited: it makes a provider call. */
+  /** Checks a key without saving it. Bounded per user in PostgreSQL (WorkspaceAiCredentialService.consumeCheck) and by the `ai` tier. */
   @Post('validate')
   @HttpCode(HttpStatus.OK)
   @RequireWorkspaceRole('owner', 'admin')
   @RateLimitTier('ai')
   async validate(@Body(new ZodValidationPipe(saveAiCredentialSchema)) body: SaveAiCredentialInput) {
-    await this.credentials.validate(body.apiKey, body.model);
+    await this.credentials.validate(RequestContext.get()?.actorUserId, body.apiKey, body.model);
     return { valid: true };
   }
 

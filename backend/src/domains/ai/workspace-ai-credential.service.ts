@@ -2,10 +2,10 @@ import { Inject, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { and, eq, isNotNull, sql } from 'drizzle-orm';
 import { decryptCredential, encryptCredential, parseEncryptionKey } from '../../common/crypto/credential-cipher';
-import { AiCredentialInvalidError, AiNotConfiguredError, ValidationError } from '../../common/errors/app-error';
+import { AiCredentialInvalidError, AiNotConfiguredError, RateLimitError, UnauthenticatedError, ValidationError } from '../../common/errors/app-error';
 import { StructuredLoggerService } from '../../common/logging/structured-logger.service';
 import { DatabaseService } from '../../database/database.service';
-import { workspaceAiCredentials } from '../../database/schema/workspace-ai-credentials';
+import { aiCredentialCheckWindows, workspaceAiCredentials } from '../../database/schema/workspace-ai-credentials';
 import type { Env } from '../../config/env.schema';
 import { AI_PROVIDER, AiProviderFailure, type AiCredential, type AiFailureKind, type AiProvider } from './ai-provider.interface';
 
@@ -20,7 +20,8 @@ const VALIDATION_MESSAGES: Record<AiFailureKind, string> = {
   unavailable: 'OpenAI could not be reached to check this key. Try again in a moment.',
 };
 
-export type ResolvedAiCredential = AiCredential & { version: number };
+/** `id` + `version` identify the exact credential a request used (see recordFailure). */
+export type ResolvedAiCredential = AiCredential & { id: string; version: number };
 
 export type AiProviderStatus = {
   configured: boolean;
@@ -85,14 +86,18 @@ export class WorkspaceAiCredentialService {
     };
   }
 
-  /** Shape + model allowlist + a live provider check. Throws ValidationError with a merchant-readable reason. */
-  async validate(apiKey: string, model: string): Promise<void> {
+  /**
+   * Shape + model allowlist + a live provider check, counted against the caller's hourly check budget. Throws
+   * ValidationError with a merchant-readable reason, or RateLimitError when the budget is spent.
+   */
+  async validate(userId: string | undefined, apiKey: string, model: string): Promise<void> {
     if (!OPENAI_KEY_SHAPE.test(apiKey)) {
       throw new ValidationError('That does not look like an OpenAI secret key (it should start with "sk-").');
     }
     if (!this.supportedModels().includes(model)) {
       throw new ValidationError('That model is not supported by BRAYN.');
     }
+    await this.consumeCheck(userId);
     try {
       await this.provider.verify({ apiKey, model });
     } catch (error) {
@@ -103,7 +108,7 @@ export class WorkspaceAiCredentialService {
 
   /** Validates, encrypts and stores (or replaces) the workspace key. Replacement bumps `version`. */
   async save(workspaceId: string, userId: string | undefined, apiKey: string, model: string): Promise<AiProviderStatus> {
-    await this.validate(apiKey, model);
+    await this.validate(userId, apiKey, model);
     const now = new Date();
     const values = {
       provider: 'openai' as const,
@@ -128,15 +133,24 @@ export class WorkspaceAiCredentialService {
     return this.status(workspaceId, true);
   }
 
-  /** Changes the model, re-checking the stored key against it. */
+  /** Changes the model, re-checking the stored key against it. Bumps `version` so stale in-flight failures are ignored. */
   async setModel(workspaceId: string, userId: string | undefined, model: string): Promise<AiProviderStatus> {
     const row = await this.row(workspaceId);
     if (!row) throw new AiNotConfiguredError();
-    await this.validate(this.decrypt(row.encryptedApiKey, workspaceId), model);
+    await this.validate(userId, this.decrypt(row.encryptedApiKey, workspaceId), model);
     await this.database.client
       .update(workspaceAiCredentials)
-      .set({ model, status: 'active', lastErrorCode: null, lastErrorAt: null, validatedAt: new Date(), updatedByUserId: userId ?? null })
-      .where(and(eq(workspaceAiCredentials.workspaceId, workspaceId), eq(workspaceAiCredentials.version, row.version)));
+      .set({
+        model,
+        status: 'active',
+        lastErrorCode: null,
+        lastErrorAt: null,
+        validatedAt: new Date(),
+        updatedByUserId: userId ?? null,
+        updatedAt: new Date(),
+        version: sql`${workspaceAiCredentials.version} + 1`,
+      })
+      .where(and(eq(workspaceAiCredentials.id, row.id), eq(workspaceAiCredentials.version, row.version)));
     return this.status(workspaceId, true);
   }
 
@@ -151,34 +165,58 @@ export class WorkspaceAiCredentialService {
     const row = await this.row(workspaceId);
     if (!row) throw new AiNotConfiguredError();
     if (row.status === 'invalid') throw new AiCredentialInvalidError();
-    return { apiKey: this.decrypt(row.encryptedApiKey, workspaceId), model: row.model, version: row.version };
+    return { apiKey: this.decrypt(row.encryptedApiKey, workspaceId), model: row.model, id: row.id, version: row.version };
   }
 
   /**
-   * Records a provider failure against the exact key version that was used, so a request that started before a
-   * key replacement can never mark the new key invalid. Rejected keys become `invalid`; quota keeps the key active.
+   * Records a provider failure against the exact credential that was used (row id AND version), so a request that
+   * started before a replacement, model change or revoke + re-add can never mark the current credential invalid.
+   * Rejected keys become `invalid`; quota keeps the key active.
    */
-  async recordFailure(workspaceId: string, version: number, kind: AiFailureKind): Promise<void> {
+  async recordFailure(used: Pick<ResolvedAiCredential, 'id' | 'version'>, kind: AiFailureKind): Promise<void> {
     if (kind === 'unavailable' || kind === 'model_unavailable') return;
     const invalid = kind === 'invalid_key' || kind === 'permission_denied';
     await this.database.client
       .update(workspaceAiCredentials)
       .set({ ...(invalid ? { status: 'invalid' as const } : {}), lastErrorCode: kind, lastErrorAt: new Date() })
-      .where(and(eq(workspaceAiCredentials.workspaceId, workspaceId), eq(workspaceAiCredentials.version, version)));
+      .where(and(eq(workspaceAiCredentials.id, used.id), eq(workspaceAiCredentials.version, used.version)));
   }
 
-  /** Clears a stale quota warning after a successful call with the same key version. */
-  async recordSuccess(workspaceId: string, version: number): Promise<void> {
+  /** Clears a stale quota warning after a successful call with the same credential (id and version). */
+  async recordSuccess(used: Pick<ResolvedAiCredential, 'id' | 'version'>): Promise<void> {
     await this.database.client
       .update(workspaceAiCredentials)
       .set({ lastErrorCode: null, lastErrorAt: null })
       .where(
         and(
-          eq(workspaceAiCredentials.workspaceId, workspaceId),
-          eq(workspaceAiCredentials.version, version),
+          eq(workspaceAiCredentials.id, used.id),
+          eq(workspaceAiCredentials.version, used.version),
           isNotNull(workspaceAiCredentials.lastErrorCode),
         ),
       );
+  }
+
+  /**
+   * One live provider check from this user's hourly budget, atomically in PostgreSQL: bounded across instances and
+   * with Redis down. Fails closed — no identified user, or a database error, means no provider call.
+   */
+  private async consumeCheck(userId: string | undefined): Promise<void> {
+    if (!userId) throw new UnauthenticatedError('A signed-in user is required to check an AI key.');
+    const limit = this.config.get('AI_CREDENTIAL_CHECKS_PER_HOUR', { infer: true });
+    const windowStart = new Date();
+    windowStart.setUTCMinutes(0, 0, 0);
+    const counted = await this.database.client
+      .insert(aiCredentialCheckWindows)
+      .values({ userId, windowStart, checks: 1 })
+      .onConflictDoUpdate({
+        target: [aiCredentialCheckWindows.userId, aiCredentialCheckWindows.windowStart],
+        set: { checks: sql`${aiCredentialCheckWindows.checks} + 1` },
+        setWhere: sql`${aiCredentialCheckWindows.checks} < ${limit}`,
+      })
+      .returning({ checks: aiCredentialCheckWindows.checks });
+    if (counted.length === 0) {
+      throw new RateLimitError('Too many AI key checks. Try again within the hour.');
+    }
   }
 
   private decrypt(payload: string, workspaceId: string): string {

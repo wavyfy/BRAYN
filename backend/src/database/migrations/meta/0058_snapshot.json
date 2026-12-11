@@ -1,5 +1,5 @@
 {
-  "id": "88d4f3d1-035d-4eee-9278-aacb4cb65b7c",
+  "id": "83e22f3b-cb37-4e2f-b51b-e9c60b4f08bb",
   "prevId": "1ee4ce32-be01-4cba-8487-97b17a6d9956",
   "version": "7",
   "dialect": "postgresql",
@@ -5899,6 +5899,60 @@
         }
       },
       "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.ai_credential_check_windows": {
+      "name": "ai_credential_check_windows",
+      "schema": "",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "window_start": {
+          "name": "window_start",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "checks": {
+          "name": "checks",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "ai_credential_check_windows_user_id_users_id_fk": {
+          "name": "ai_credential_check_windows_user_id_users_id_fk",
+          "tableFrom": "ai_credential_check_windows",
+          "tableTo": "users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "ai_credential_check_windows_user_id_window_start_pk": {
+          "name": "ai_credential_check_windows_user_id_window_start_pk",
+          "columns": [
+            "user_id",
+            "window_start"
+          ]
+        }
+      },
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
