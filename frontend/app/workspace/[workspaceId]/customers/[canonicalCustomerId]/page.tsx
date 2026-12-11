@@ -14,6 +14,7 @@ import { AskBraynCard } from './ask-brayn-card';
 import { AiUnavailableNotice } from '@/components/ai-unavailable-notice';
 import { isAiAvailable } from '@/lib/ai-provider';
 import { loadAiProviderStatus } from '@/lib/ai-provider-status';
+import { byokUiEnabled } from '@/lib/byok-ui';
 import { NextBestAction } from './next-best-action';
 import { ActivityTimeline, type ActivityEntry } from './activity-timeline';
 import { RiskEngagement, type CustomerHealthState, type HealthHistoryEntry } from './risk-engagement';
@@ -103,6 +104,7 @@ export default async function CustomerDetailPage({
   }
 
   // Health is calculated on demand — "not yet calculated" (404) is an expected empty state, not a page-level error.
+  const byok = byokUiEnabled();
   const [health, memoryResult, preferencesResult, summaryResult, historyResult, membershipsResult, aiStatus] = await Promise.all([
     apiFetch(`${base}/health`).catch((error: unknown): null => {
       if (error instanceof ApiError && error.status === 404) return null;
@@ -114,10 +116,10 @@ export default async function CustomerDetailPage({
     fetchSection<HealthHistoryEntry[]>(`${base}/health/history`),
     // Only to decide whether to offer the owner-only erase action; the backend enforces the role regardless.
     fetchSection<Array<{ id: string; role: string }>>('/api/v1/users/me/workspaces'),
-    loadAiProviderStatus(workspaceId),
+    byok ? loadAiProviderStatus(workspaceId) : Promise.resolve(null),
   ]);
   // BYOK: AI actions (Ask BRAYN, summary refresh) are offered only while the workspace has a working key.
-  const aiAvailable = isAiAvailable(aiStatus);
+  const aiAvailable = !byok || isAiAvailable(aiStatus);
   const isOwner = membershipsResult.ok && membershipsResult.data.find((membership) => membership.id === workspaceId)?.role === 'owner';
 
   const opportunities = opportunitiesResult.ok ? opportunitiesResult.data : [];

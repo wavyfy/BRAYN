@@ -5,6 +5,7 @@ import { WorkspaceAnalystForm, type KnowledgeCounts } from './workspace-analyst-
 import { AiUnavailableNotice } from '@/components/ai-unavailable-notice';
 import { isAiAvailable } from '@/lib/ai-provider';
 import { loadAiProviderStatus } from '@/lib/ai-provider-status';
+import { byokUiEnabled } from '@/lib/byok-ui';
 
 type Entry = { type: 'knowledge' | 'policy'; title: string };
 
@@ -29,7 +30,8 @@ export default async function AnalystPage({
 
   // Real entry titles and counts make the suggestions and the "drawing on" line honest; if the list can't be read, fall back to generic prompts.
   let entries: Entry[] | null = null;
-  const aiStatusPromise = loadAiProviderStatus(workspaceId);
+  const byok = byokUiEnabled();
+  const aiStatusPromise = byok ? loadAiProviderStatus(workspaceId) : Promise.resolve(null);
   try {
     entries = await apiFetch(`/api/v1/workspaces/${workspaceId}/knowledge`);
   } catch (error) {
@@ -50,7 +52,7 @@ export default async function AnalystPage({
       />
       <PageBody>
         <div className="mx-auto max-w-3xl">
-          {isAiAvailable(aiStatus) ? (
+          {!byok || isAiAvailable(aiStatus) ? (
             <WorkspaceAnalystForm workspaceId={workspaceId} suggestions={entries ? suggestionsFrom(entries) : undefined} counts={counts} />
           ) : (
             <AiUnavailableNotice workspaceId={workspaceId} status={aiStatus} />

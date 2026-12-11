@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { describe, expect, it, vi, afterEach } from 'vitest';
+import { describe, expect, it, vi, afterEach, beforeEach } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 
 const { apiFetch, loadAiProviderStatus } = vi.hoisted(() => ({ apiFetch: vi.fn(), loadAiProviderStatus: vi.fn() }));
@@ -24,7 +24,11 @@ const status = (s: 'active' | 'not_configured') => ({
 const open = () => AnalystPage({ params: Promise.resolve({ workspaceId: 'ws_1' }) });
 
 describe('AnalystPage — BYOK gating', () => {
+  beforeEach(() => {
+    process.env.BRAYN_BYOK_UI = 'true';
+  });
   afterEach(() => {
+    delete process.env.BRAYN_BYOK_UI;
     cleanup();
     vi.clearAllMocks();
   });
@@ -37,6 +41,17 @@ describe('AnalystPage — BYOK gating', () => {
     expect(screen.getByText('AI is not set up for this workspace')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Open AI provider settings' }).getAttribute('href')).toBe('/workspace/ws_1/settings#ai-provider');
     expect(screen.queryByRole('textbox')).toBeNull();
+  });
+
+  it('with the BYOK interface off, behaves as before BYOK: the form is shown and the key status is never read', async () => {
+    delete process.env.BRAYN_BYOK_UI;
+    apiFetch.mockResolvedValue([]);
+    loadAiProviderStatus.mockResolvedValue(status('not_configured'));
+    render(await open());
+
+    expect(screen.getByRole('textbox')).toBeTruthy();
+    expect(screen.queryByText('AI is not set up for this workspace')).toBeNull();
+    expect(loadAiProviderStatus).not.toHaveBeenCalled();
   });
 
   it('shows the question form when the workspace key is active', async () => {

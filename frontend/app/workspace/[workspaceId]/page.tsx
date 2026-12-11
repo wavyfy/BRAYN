@@ -4,6 +4,7 @@ import { ImportantPendingActions, type NotificationsPage } from './important-pen
 import { OnboardingChecklist } from './onboarding-checklist';
 import { AiSetupCard } from './ai-setup-card';
 import { loadAiProviderStatus } from '@/lib/ai-provider-status';
+import { byokUiEnabled } from '@/lib/byok-ui';
 import { NeedsAttention } from './needs-attention';
 import { BriefingBand } from './briefing-band';
 import { formatMoney, AMOUNT_UNIT_NOTE } from '@/lib/money';
@@ -144,7 +145,7 @@ export default async function WorkspacePage(props: { params: Promise<{ workspace
     : null;
   const onboarding = deriveOnboarding(dashboard.integrations, commerceImport);
   // BYOK onboarding step; an unreadable status shows nothing here (the AI pages explain it themselves).
-  const aiStatus = await loadAiProviderStatus(workspace.id);
+  const aiStatus = byokUiEnabled() ? await loadAiProviderStatus(workspace.id) : null;
 
   return (
     <main>

@@ -532,9 +532,24 @@ describe('CustomerDetailPage — owner-only erase action (Stage 10)', () => {
 });
 
 describe('CustomerDetailPage — BYOK AI gating', () => {
+  beforeEach(() => {
+    process.env.BRAYN_BYOK_UI = 'true';
+  });
   afterEach(() => {
+    delete process.env.BRAYN_BYOK_UI;
     cleanup();
     vi.clearAllMocks();
+  });
+
+  it('with the BYOK interface off, behaves as before BYOK: Ask BRAYN is offered and the key status is never read', async () => {
+    delete process.env.BRAYN_BYOK_UI;
+    loadAiProviderStatus.mockResolvedValue(null);
+    render(await renderPage(baseCustomer));
+
+    expect(loadAiProviderStatus).not.toHaveBeenCalled();
+    expect(screen.queryByText('AI status could not be loaded')).toBeNull();
+    const askSection = screen.getByRole('heading', { name: 'Ask BRAYN' }).closest('section')!;
+    expect(within(askSection).getByRole('textbox')).toBeTruthy();
   });
 
   it.each([
