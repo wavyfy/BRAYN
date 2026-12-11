@@ -141,7 +141,7 @@ export class ErasureLedgerService implements OnModuleDestroy {
    * really changed something; only then is it confirmed (and so ever replayed). Never blocked by the ledger.
    */
   async runRevocation<T>(
-    body: Extract<ErasureLedgerBody, { kind: 'integration_revocation' | 'membership_revocation' }>,
+    body: Extract<ErasureLedgerBody, { kind: 'integration_revocation' | 'membership_revocation' | 'ai_credential_revocation' }>,
     perform: (mark: (tx: NodePgDatabase) => Promise<void>) => Promise<T>,
   ): Promise<T> {
     const entry: ErasureLedgerEntry = { eventId: `${body.kind}:${randomUUID()}`, recordedAt: new Date().toISOString(), body };

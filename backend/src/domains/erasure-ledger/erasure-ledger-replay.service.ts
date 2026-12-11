@@ -7,6 +7,7 @@ import { DatabaseService } from '../../database/database.service';
 import { lockWithin } from '../../database/lock-wait';
 import { WORKSPACE_LOCK_WAIT_MS } from '../workspace/workspace-membership.service';
 import { integrations } from '../../database/schema/integrations';
+import { workspaceAiCredentials } from '../../database/schema/workspace-ai-credentials';
 import { workspaceMemberships } from '../../database/schema/workspace-memberships';
 import { workspaces } from '../../database/schema/workspaces';
 import type { WorkspaceRole } from '../workspace/dto/add-member.schema';
@@ -244,6 +245,33 @@ export class ErasureLedgerReplayService {
           await markIn(tx);
           return 'revoked' as const;
         });
+
+      case 'ai_credential_revocation':
+        return this.database.transaction(async (tx) => {
+          const [row] = await tx
+            .select({ workspaceId: workspaceAiCredentials.workspaceId, version: workspaceAiCredentials.version })
+            .from(workspaceAiCredentials)
+            .where(eq(workspaceAiCredentials.id, body.credentialId))
+            .for('update');
+          if (!row) {
+            await this.ledger.markApplied(tx, entry, 'replay', 'subject_absent');
+            return 'subject_absent' as const;
+          }
+          this.assertSameWorkspace(row.workspaceId, body.workspaceId, entry);
+          // A newer key (saved after this retirement, so with a higher version on the same row) is never touched. A key
+          // re-added after a revoke has a new row id and is never matched at all.
+          if (body.action === 'replaced' && row.version > body.version) {
+            await this.ledger.markApplied(tx, entry, 'replay', 'newer_credential_kept');
+            return 'subject_absent' as const;
+          }
+          // The restored row holds a retired key: delete it (not mark it invalid), so no retired ciphertext survives
+          // and a model change cannot re-validate it. The owner adds a key again.
+          await tx
+            .delete(workspaceAiCredentials)
+            .where(and(eq(workspaceAiCredentials.id, body.credentialId), eq(workspaceAiCredentials.workspaceId, body.workspaceId)));
+          await markIn(tx);
+          return 'revoked' as const;
+        });
     }
   }
 
@@ -258,7 +286,7 @@ export class ErasureLedgerReplayService {
   /** A ledger entry may only ever act on its own workspace's rows. */
   private assertSameWorkspace(owner: string, expected: string, entry: StoredErasureLedgerEntry): void {
     if (owner !== expected) {
-      throw new Error(`Ledger entry ${entry.eventId} names a connection of another workspace; refusing to replay it.`);
+      throw new Error(`Ledger entry ${entry.eventId} names a subject of another workspace; refusing to replay it.`);
     }
   }
 }
