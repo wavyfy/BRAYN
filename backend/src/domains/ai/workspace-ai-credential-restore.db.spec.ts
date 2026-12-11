@@ -19,7 +19,12 @@ import type { ErasureLedgerEntry, StoredErasureLedgerEntry } from '../erasure-le
 import { ErasureLedgerGateService } from '../erasure-ledger/erasure-ledger-gate.service';
 import { ErasureLedgerGateState } from '../erasure-ledger/erasure-ledger-gate.state';
 import { ErasureLedgerReplayService } from '../erasure-ledger/erasure-ledger-replay.service';
-import { ERASURE_LEDGER_SINK, ErasureLedgerService } from '../erasure-ledger/erasure-ledger.service';
+import {
+  ERASURE_LEDGER_SINK,
+  ErasureLedgerService,
+  RETIREMENT_ORIGIN_DEADLINE_MS,
+  RETIREMENT_SETTLE_MS,
+} from '../erasure-ledger/erasure-ledger.service';
 import { PostgresErasureLedgerSink, type ErasureLedgerSink } from '../erasure-ledger/erasure-ledger.sink';
 import { AiGatewayService } from './ai-gateway.service';
 import { AI_PROVIDER, type AiCredential, type AiGenerateRequest } from './ai-provider.interface';
@@ -179,7 +184,19 @@ describe('BYOK key retirement survives a database restore (real DB, erasure ledg
     await db.client.delete(erasureLedgerApplied);
   }, 60_000);
 
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+  /** Moves this process's clock past RETIREMENT_SETTLE_MS (only Date; timers and the database are untouched). */
+  const afterSettle = () => {
+    const now = Date.now();
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(now + RETIREMENT_SETTLE_MS + 5_000);
+  };
+  const abortRecorded = async (eventId: string) => (await one.ledger.status({ graceMs: 0 })).aborted.has(eventId);
+  const retire = (ws: { id: string }, row: CredentialRow, action: 'revoked' | 'replaced' = 'revoked') =>
+    ({ kind: 'ai_credential_revocation', workspaceId: ws.id, credentialId: row.id, version: row.version, action }) as const;
 
   afterAll(async () => {
     vi.restoreAllMocks();
@@ -264,22 +281,27 @@ describe('BYOK key retirement survives a database restore (real DB, erasure ledg
     expect((await rowOf(ws.id))!.id).not.toBe(old.id);
   });
 
-  it('intent recorded but the transaction fails: key unchanged, never confirmed, never replayed', async () => {
+  it('intent recorded but the transaction fails: key unchanged, decided aborted in the database and the ledger, never replayed', async () => {
     const ws = await workspace();
     expect((await save(ws, key('keep'))).statusCode).toBe(200);
     const before = (await rowOf(ws.id))!;
-    vi.spyOn(one.ledger, 'markApplied').mockRejectedValueOnce(new Error('crash before commit'));
+    vi.spyOn(one.ledger, 'claimMarker').mockRejectedValueOnce(new Error('crash before commit'));
     expect((await save(ws, key('lost'))).statusCode).toBe(500);
     const intent = await lastIntent();
     expect((await lastEntries(1))[0]!.body).toEqual({ kind: 'revocation_aborted', workspaceId: ws.id, forEventId: intent.eventId });
-    expect(intent!.body).toMatchObject({ kind: 'ai_credential_revocation', credentialId: before.id, action: 'replaced' });
+    expect(intent.body).toMatchObject({ kind: 'ai_credential_revocation', credentialId: before.id, action: 'replaced' });
     expect(await rowOf(ws.id)).toEqual(before); // rolled back: same key, same version
-    expect(await markerOf(intent!.eventId)).toBeUndefined();
-    expect((await one.ledger.status({ graceMs: 0 })).confirmations.has(intent!.eventId)).toBe(false);
+    expect(await markerOf(intent.eventId)).toMatchObject({ source: 'live', note: 'aborted' });
+    expect(await confirmedIn(intent.eventId)).toBe(false);
 
+    // A restore loses the marker: the ledger's abort record still keeps replay away from the valid key.
+    await restore(ws.id, before, [intent.eventId]);
+    afterSettle();
     const report = await one.replay.replay({ apply: true });
-    expect(report.outcomes).toContainEqual(expect.objectContaining({ eventId: intent!.eventId, result: 'aborted_not_replayed' }));
+    expect(report.outcomes).toContainEqual(expect.objectContaining({ eventId: intent.eventId, result: 'aborted_not_replayed' }));
     expect(await confirmedIn(intent.eventId)).toBe(false); // a skipped intent is never confirmed by replay
+    await one.gate.check();
+    expect(await confirmedIn(intent.eventId)).toBe(false); // nor by the gate's confirmation repair
     expect(await rowOf(ws.id)).toEqual(before);
   });
 
@@ -344,10 +366,11 @@ describe('BYOK key retirement survives a database restore (real DB, erasure ledg
     expect(row.keyHint).toBe(winner.slice(-4));
     expect(row.version).toBe(2);
     const loserIntent = await lastIntent();
-    expect(await markerOf(loserIntent!.eventId)).toBeUndefined();
+    expect(await markerOf(loserIntent!.eventId)).toMatchObject({ note: 'aborted' });
+    expect(await abortRecorded(loserIntent.eventId)).toBe(true);
     expect((await one.ledger.status({ graceMs: 0 })).confirmations.has(loserIntent!.eventId)).toBe(false);
     const report = await one.replay.replay({ apply: true });
-    expect(report.outcomes).toContainEqual(expect.objectContaining({ eventId: loserIntent!.eventId, result: 'aborted_not_replayed' }));
+    expect(report.outcomes.map((o) => o.eventId)).not.toContain(loserIntent.eventId); // decided here: nothing to replay
     expect((await rowOf(ws.id))!.keyHint).toBe(winner.slice(-4));
   });
 
@@ -414,7 +437,7 @@ describe('BYOK key retirement survives a database restore (real DB, erasure ledg
     expect((await one.ledger.status({ graceMs: 0 })).total).toBe(total);
   });
 
-  it('commit without confirmation, then a restore before the gate repaired it: a restarted instance still retires the key before opening', async () => {
+  it('commit without confirmation, then a restore: a restarted instance stays closed until the retirement settles, then retires the key', async () => {
     const ws = await workspace();
     expect((await save(ws, key('c1'))).statusCode).toBe(200);
     const old = (await rowOf(ws.id))!;
@@ -425,54 +448,39 @@ describe('BYOK key retirement survives a database restore (real DB, erasure ledg
 
     // The restore happens right away: an older copy, no marker, the confirmation never written.
     await restore(ws.id, old, [intent.eventId]);
-    const status = await one.ledger.status({ graceMs: 600_000 });
-    expect(status.restoreDetected.map((e) => e.eventId)).not.toContain(intent.eventId); // invisible to the old rule
-    expect(status.pending.map((e) => e.eventId)).toContain(intent.eventId);
-
     const restarted = await restartedApp();
+    await restarted.gate.check();
+    expect(restarted.gateState.current).toMatchObject({ state: 'closed', reason: 'waiting for recent AI key changes to settle' });
     await expect(restarted.credentials.resolveForUse(ws.id)).rejects.toBeInstanceOf(ServiceUnavailableError);
+    expect(await rowOf(ws.id)).toEqual(old); // not applied while it could still be in flight
+
+    afterSettle();
     await restarted.gate.check();
     expect(await rowOf(ws.id)).toBeUndefined();
     expect(restarted.gateState.current.state).toBe('open');
-    expect(await markerOf(intent.eventId)).toMatchObject({ source: 'replay' });
+    expect(await markerOf(intent.eventId)).toMatchObject({ source: 'replay', note: null });
+    expect(await confirmedIn(intent.eventId)).toBe(true);
   });
 
-  it('a later reconciliation leaves a young unresolved retirement to the grace period (no race with a change still committing)', async () => {
+  it('a reconciled instance leaves a young unresolved retirement pending and stays open', async () => {
     const ws = await workspace();
     expect((await save(ws, key('g1'))).statusCode).toBe(200);
     const row = (await rowOf(ws.id))!;
     const restarted = await restartedApp();
     await restarted.gate.check(); // first pass: reconciled
-    const stored = await one.ledger.append(entry({ kind: 'ai_credential_revocation', workspaceId: ws.id, credentialId: row.id, version: row.version, action: 'revoked' }));
-    // `entry()` back-dates 60 s; the 10-minute grace still covers it, so this pass must not apply it.
+    expect(restarted.gateState.current.state).toBe('open');
+    const stored = await one.ledger.append(entry(retire(ws, row)));
     await restarted.gate.check();
     expect(await rowOf(ws.id)).toEqual(row);
     expect(restarted.gateState.current.state).toBe('open');
-    // Settle it so later tests start clean.
-    await one.replay.replay({ apply: true });
-    expect(await markerOf(stored.eventId)).toBeDefined();
+    // Once settled it is applied (its origin is gone: no marker was ever claimed).
+    afterSettle();
+    await restarted.gate.check();
+    expect(await markerOf(stored.eventId)).toMatchObject({ source: 'replay' });
+    expect(await rowOf(ws.id)).toBeUndefined();
   });
 
-  it('the transaction fails and the abort record cannot be written: the unresolved retirement is applied (fail-safe)', async () => {
-    const ws = await workspace();
-    expect((await save(ws, key('u1'))).statusCode).toBe(200);
-    const before = (await rowOf(ws.id))!;
-    const append = one.sink.append.bind(one.sink);
-    let appends = 0;
-    vi.spyOn(one.sink, 'append').mockImplementation(async (e) => (++appends === 2 ? Promise.reject(new Error('ledger down')) : append(e)));
-    vi.spyOn(one.ledger, 'markApplied').mockRejectedValueOnce(new Error('crash before commit'));
-    expect((await save(ws, key('u2'))).statusCode).toBe(500);
-    vi.mocked(one.sink.append).mockRestore();
-    const intent = await lastIntent();
-    expect(intent.body).toMatchObject({ credentialId: before.id, version: before.version });
-    expect(await rowOf(ws.id)).toEqual(before); // rolled back
-
-    const report = await one.replay.replay({ apply: true });
-    expect(report.outcomes).toContainEqual(expect.objectContaining({ eventId: intent.eventId, result: 'revoked' }));
-    expect(await rowOf(ws.id)).toBeUndefined(); // the key the owner was replacing is retired; they add a key again
-  });
-
-  it('commit acknowledgement lost: the marker shows it committed, so it is confirmed (not aborted) and a later restore replays it', async () => {
+  it('lost COMMIT acknowledgement: the committed marker wins, so it is confirmed (never aborted) and a later restore replays it', async () => {
     const ws = await workspace();
     expect((await save(ws, key('a1'))).statusCode).toBe(200);
     const old = (await rowOf(ws.id))!;
@@ -485,11 +493,164 @@ describe('BYOK key retirement survives a database restore (real DB, erasure ledg
     const intent = await lastIntent();
     expect((await rowOf(ws.id))!.version).toBe(old.version + 1); // it did commit
     expect(await confirmedIn(intent.eventId)).toBe(true);
-    expect((await one.ledger.status({ graceMs: 0 })).aborted.has(intent.eventId)).toBe(false);
+    expect(await abortRecorded(intent.eventId)).toBe(false);
 
     await restore(ws.id, old, [intent.eventId]);
     await one.gate.check();
     expect(await rowOf(ws.id)).toBeUndefined();
+  });
+
+  /** Runs a retirement whose own transaction is still open (in another backend's pool) when its caller gives up. */
+  async function inFlight(ws: Ws, row: CredentialRow, finish: 'commit' | 'rollback', releaseAfterMs: number | null) {
+    const other = two.app.get(DatabaseService);
+    let release!: () => void;
+    let committing: Promise<unknown> = Promise.resolve();
+    const failure = one.ledger
+      .runRetirement(
+        retire(ws, row),
+        async () => {
+          const intent = await lastIntent();
+          let begun!: () => void;
+          const started = new Promise<void>((resolve) => (begun = resolve));
+          committing = other
+            .transaction(async (tx) => {
+              await tx.delete(workspaceAiCredentials).where(eq(workspaceAiCredentials.id, row.id));
+              await tx.insert(erasureLedgerApplied).values({ eventId: intent.eventId, workspaceId: ws.id, kind: intent.body.kind, seq: intent.seq, source: 'live' });
+              begun();
+              await new Promise<void>((resolve) => (release = resolve));
+              if (finish === 'rollback') throw new Error('rolled back');
+            })
+            .catch(() => undefined);
+          await started;
+          if (releaseAfterMs !== null) setTimeout(() => release(), releaseAfterMs);
+          throw new Error('connection lost during COMMIT');
+        },
+        'refused',
+      )
+      .catch((error: Error) => error.message);
+    expect(await failure).toBe('connection lost during COMMIT');
+    return { release: () => release(), committing: () => committing, intent: await lastIntent() };
+  }
+
+  it('delayed commit visibility: settlement waits for a COMMIT still in progress and confirms it', async () => {
+    const ws = await workspace();
+    expect((await save(ws, key('d1'))).statusCode).toBe(200);
+    const row = (await rowOf(ws.id))!;
+    const run = await inFlight(ws, row, 'commit', 500);
+    await run.committing();
+    expect(await confirmedIn(run.intent.eventId)).toBe(true);
+    expect(await abortRecorded(run.intent.eventId)).toBe(false);
+    expect(await markerOf(run.intent.eventId)).toMatchObject({ source: 'live', note: null });
+    expect(await rowOf(ws.id)).toBeUndefined();
+  });
+
+  it('delayed rollback: settlement waits for the transaction, then decides aborted; the key is kept', async () => {
+    const ws = await workspace();
+    expect((await save(ws, key('r1'))).statusCode).toBe(200);
+    const row = (await rowOf(ws.id))!;
+    const run = await inFlight(ws, row, 'rollback', 500);
+    await run.committing();
+    expect(await abortRecorded(run.intent.eventId)).toBe(true);
+    expect(await confirmedIn(run.intent.eventId)).toBe(false);
+    expect(await markerOf(run.intent.eventId)).toMatchObject({ note: 'aborted' });
+    expect(await rowOf(ws.id)).toEqual(row);
+  });
+
+  it('a COMMIT still pending past every bounded wait is left unresolved (no guess), then repaired by the gate', async () => {
+    const ws = await workspace();
+    expect((await save(ws, key('p1'))).statusCode).toBe(200);
+    const row = (await rowOf(ws.id))!;
+    const run = await inFlight(ws, row, 'commit', null);
+    expect(await confirmedIn(run.intent.eventId)).toBe(false);
+    expect(await abortRecorded(run.intent.eventId)).toBe(false);
+    run.release();
+    await run.committing();
+    await one.gate.check();
+    expect(await confirmedIn(run.intent.eventId)).toBe(true);
+    expect(await rowOf(ws.id)).toBeUndefined();
+  }, 30_000);
+
+  it('transaction fails and the ledger is down for the abort record: the decision is kept here, the gate appends it later', async () => {
+    const ws = await workspace();
+    expect((await save(ws, key('u1'))).statusCode).toBe(200);
+    const before = (await rowOf(ws.id))!;
+    const append = one.sink.append.bind(one.sink);
+    let appends = 0;
+    vi.spyOn(one.sink, 'append').mockImplementation(async (e) => (++appends === 2 ? Promise.reject(new Error('ledger down')) : append(e)));
+    vi.spyOn(one.ledger, 'claimMarker').mockRejectedValueOnce(new Error('crash before commit'));
+    expect((await save(ws, key('u2'))).statusCode).toBe(500);
+    vi.mocked(one.sink.append).mockRestore();
+    const intent = await lastIntent();
+    expect(await abortRecorded(intent.eventId)).toBe(false);
+    expect(await markerOf(intent.eventId)).toMatchObject({ note: 'aborted' });
+    expect((await one.ledger.status({ graceMs: 0 })).abortsToRecord.map((e) => e.eventId)).toContain(intent.eventId);
+
+    await one.gate.check();
+    expect(await abortRecorded(intent.eventId)).toBe(true);
+    // Now even a restore that loses the marker cannot delete the valid key.
+    await restore(ws.id, before, [intent.eventId]);
+    afterSettle();
+    await one.gate.check();
+    expect(await rowOf(ws.id)).toEqual(before);
+  });
+
+  it('simultaneous startup: a fresh instance neither races nor deletes a replacement in flight on another instance', async () => {
+    const ws = await workspace();
+    expect((await save(ws, key('s1'))).statusCode).toBe(200);
+    const old = (await rowOf(ws.id))!;
+    const fresh = await restartedApp();
+    const append = one.sink.append.bind(one.sink);
+    let during = '';
+    vi.spyOn(one.sink, 'append').mockImplementationOnce(async (e) => {
+      const stored = await append(e);
+      await fresh.gate.check(); // starts while the replacement is between its intent and its transaction
+      during = fresh.gateState.current.state;
+      return stored;
+    });
+    const replacement = key('s2');
+    expect((await save(ws, replacement)).statusCode).toBe(200);
+    expect(during).toBe('closed');
+    expect(await rowOf(ws.id)).toMatchObject({ id: old.id, version: old.version + 1, keyHint: replacement.slice(-4) });
+    await fresh.gate.check();
+    expect(fresh.gateState.current.state).toBe('open');
+  });
+
+  it('fencing: if a resolver applies a retirement while its origin is still in flight, the origin cannot commit too', async () => {
+    const ws = await workspace();
+    expect((await save(ws, key('f1'))).statusCode).toBe(200);
+    const fresh = await restartedApp();
+    const append = one.sink.append.bind(one.sink);
+    vi.spyOn(one.sink, 'append').mockImplementationOnce(async (e) => {
+      const stored = await append(e);
+      expect(await fresh.replay.applyOne(stored, false)).toBe('revoked'); // e.g. a clock far ahead of the origin's
+      return stored;
+    });
+    expect((await save(ws, key('f2'))).statusCode).toBe(409);
+    const intent = await lastIntent();
+    expect(await rowOf(ws.id)).toBeUndefined();
+    expect(await markerOf(intent.eventId)).toMatchObject({ source: 'replay', note: null });
+    expect(await abortRecorded(intent.eventId)).toBe(false);
+    expect(await confirmedIn(intent.eventId)).toBe(true);
+  });
+
+  it('origin deadline: a retirement reaching its transaction too late is refused and recorded aborted', async () => {
+    const ws = await workspace();
+    expect((await save(ws, key('o1'))).statusCode).toBe(200);
+    const before = (await rowOf(ws.id))!;
+    const append = one.sink.append.bind(one.sink);
+    vi.spyOn(one.sink, 'append').mockImplementationOnce(async (e) => {
+      const stored = await append(e);
+      const now = Date.now();
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(now + RETIREMENT_ORIGIN_DEADLINE_MS + 1_000);
+      return stored;
+    });
+    const res = await save(ws, key('o2'));
+    expect(res.statusCode).toBe(503);
+    expect(res.json().error.message).toMatch(/Nothing was changed/);
+    const intent = await lastIntent();
+    expect(await rowOf(ws.id)).toEqual(before);
+    expect(await abortRecorded(intent.eventId)).toBe(true);
   });
 
   it('the gate stays closed while an unresolved retirement cannot be applied, and AI stays blocked', async () => {
@@ -502,6 +663,7 @@ describe('BYOK key retirement survives a database restore (real DB, erasure ledg
     await restore(ws.id, old, [intent.eventId]);
 
     const restarted = await restartedApp();
+    afterSettle();
     const spy = vi.spyOn(restarted.replay, 'applyOne').mockRejectedValue(new Error('replay failed'));
     await restarted.gate.check();
     expect(restarted.gateState.current.state).toBe('closed');
@@ -512,7 +674,7 @@ describe('BYOK key retirement survives a database restore (real DB, erasure ledg
     expect(await rowOf(ws.id)).toBeUndefined();
   });
 
-  it('two freshly started instances reconcile the same unconfirmed retirement concurrently: applied once, both open', async () => {
+  it('two freshly started instances reconcile the same unconfirmed retirement concurrently: applied once, both open; repeated replay is a no-op', async () => {
     const ws = await workspace();
     expect((await save(ws, key('t1'))).statusCode).toBe(200);
     const old = (await rowOf(ws.id))!;
@@ -522,17 +684,22 @@ describe('BYOK key retirement survives a database restore (real DB, erasure ledg
     await restore(ws.id, old, [intent.eventId]);
 
     const [a, b] = [await restartedApp(), await restartedApp()];
+    afterSettle();
     await Promise.all([a.gate.check(), b.gate.check()]);
     expect(await rowOf(ws.id)).toBeUndefined();
     expect((await db.client.select().from(erasureLedgerApplied).where(eq(erasureLedgerApplied.eventId, intent.eventId))).length).toBe(1);
     expect([a.gateState.current.state, b.gateState.current.state]).toEqual(['open', 'open']);
+    const again = await a.replay.replay({ apply: true });
+    expect(again.outcomes.map((o) => o.eventId)).not.toContain(intent.eventId);
   });
 
-  it('shared protocol: a revocation replay skipped as unconfirmed is not confirmed, so a later restore cannot apply it', async () => {
+  it('shared protocol: a revocation skipped as unconfirmed is confirmed neither by replay nor by the gate repair', async () => {
     const ws = await workspace();
     const skipped = await one.ledger.append(entry({ kind: 'integration_revocation', workspaceId: ws.id, integrationId: randomUUID() }));
     const report = await one.replay.replay({ apply: true });
     expect(report.outcomes).toContainEqual(expect.objectContaining({ eventId: skipped.eventId, result: 'unconfirmed_not_replayed' }));
+    expect(await confirmedIn(skipped.eventId)).toBe(false);
+    await one.gate.check();
     expect(await confirmedIn(skipped.eventId)).toBe(false);
   });
 

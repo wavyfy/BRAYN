@@ -28,6 +28,7 @@ export type ReplayResult =
   | 'unconfirmed_not_replayed'
   | 'aborted_not_replayed'
   | 'abort_recorded'
+  | 'already_decided'
   | 'kept_last_owner'
   | 'planned';
 
@@ -60,7 +61,9 @@ export interface ReplayReport {
  * one is recorded `unconfirmed_not_replayed` (it failed, or crashed before it could be confirmed — logged). AI key
  * retirements are the exception: replayed unless a `revocation_aborted` record says they rolled back, so a retirement
  * that committed but was never confirmed is not lost across a restore. A skipped intent is never confirmed here, so a
- * later restore cannot turn it into a confirmed one.
+ * later restore cannot turn it into a confirmed one. An AI key retirement is only replayed once RETIREMENT_SETTLE_MS
+ * old (unless confirmed), and claims its marker before deleting: if the origin or a settlement decided it meanwhile,
+ * replay leaves the key alone (`already_decided`).
  */
 @Injectable()
 export class ErasureLedgerReplayService {
@@ -73,8 +76,8 @@ export class ErasureLedgerReplayService {
     private readonly logger: StructuredLoggerService,
   ) {}
 
-  async replay(options: { apply: boolean; graceMs?: number; retirementGraceMs?: number }): Promise<ReplayReport> {
-    const status = await this.ledger.status({ graceMs: options.graceMs ?? 0, retirementGraceMs: options.retirementGraceMs });
+  async replay(options: { apply: boolean; graceMs?: number }): Promise<ReplayReport> {
+    const status = await this.ledger.status({ graceMs: options.graceMs ?? 0 });
     if (!status.integrityOk) {
       throw new Error(
         `Erasure ledger failed verification (chain problems: ${status.chainProblems.length}, checkpoint mismatch: ${status.checkpointMismatch}, markers missing from ledger: ${status.markersMissingFromLedger.length}); replay refused.`,
@@ -280,12 +283,14 @@ export class ErasureLedgerReplayService {
             await this.ledger.markApplied(tx, entry, 'replay', 'newer_credential_kept');
             return 'subject_absent' as const;
           }
+          // Claim the outcome first (row lock already held, same order as the live change): if the change itself or its
+          // settlement decided it in this database meanwhile, the key is not ours to delete.
+          if (!(await this.ledger.claimMarker(tx, entry, 'replay'))) return 'already_decided' as const;
           // The restored row holds a retired key: delete it (not mark it invalid), so no retired ciphertext survives
           // and a model change cannot re-validate it. The owner adds a key again.
           await tx
             .delete(workspaceAiCredentials)
             .where(and(eq(workspaceAiCredentials.id, body.credentialId), eq(workspaceAiCredentials.workspaceId, body.workspaceId)));
-          await markIn(tx);
           return 'revoked' as const;
         });
     }

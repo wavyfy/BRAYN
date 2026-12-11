@@ -7,6 +7,7 @@ import { ServiceUnavailableError } from '../../common/errors/app-error';
 import { StructuredLoggerService } from '../../common/logging/structured-logger.service';
 import type { Env } from '../../config/env.schema';
 import { DatabaseService } from '../../database/database.service';
+import { lockWithin } from '../../database/lock-wait';
 import { erasureLedgerApplied } from '../../database/schema/erasure-ledger-applied';
 import type { HashedTombstone } from '../commerce/erased-identifier.service';
 import type { ErasureTransactionOptions } from '../integration/erasure-transaction-hook';
@@ -15,6 +16,20 @@ import type { ErasureLedgerSink, LedgerHead, LedgerHeadCheckpointStore } from '.
 
 export const ERASURE_LEDGER_SINK = Symbol('ERASURE_LEDGER_SINK');
 export const ERASURE_LEDGER_CHECKPOINT = Symbol('ERASURE_LEDGER_CHECKPOINT');
+
+/**
+ * An AI key retirement younger than this may still be in flight on another instance, so no resolver applies it yet.
+ * Must exceed RETIREMENT_ORIGIN_DEADLINE_MS plus the clock skew between instances (`recordedAt` is the origin's clock).
+ */
+export const RETIREMENT_SETTLE_MS = 120_000;
+/** A retirement whose transaction reaches its marker later than this after it started gives up (503, no change). */
+export const RETIREMENT_ORIGIN_DEADLINE_MS = 30_000;
+/** Bounded wait for a marker that another transaction is still committing. */
+export const MARKER_LOCK_WAIT_MS = 3_000;
+/** Pauses between attempts to settle a failed retirement (attempts = length + 1). */
+const SETTLE_BACKOFF_MS = [250, 1_000];
+/** Marker note: this database decided that the retirement rolled back. */
+export const ABORTED_NOTE = 'aborted';
 
 export interface LedgerStatus {
   /** Chain intact, reaches the independent checkpoint, and every marker in this database is in the ledger. */
@@ -33,16 +48,25 @@ export interface LedgerStatus {
   unapplied: StoredErasureLedgerEntry[];
   /** Younger than the grace period, not yet marked: most likely still committing. */
   pending: StoredErasureLedgerEntry[];
-  /** In effect here but not confirmed in the ledger (a crash after commit): confirmation can be repaired. */
+  /**
+   * In effect here (marker without a note) but not confirmed in the ledger (a crash after commit): confirmation can be
+   * repaired. A marker with a note records an entry that had no effect here (skipped, aborted, subject absent) and is
+   * never confirmed, or a later restore would apply it as committed.
+   */
   unconfirmedApplied: string[];
   confirmations: Set<string>;
   /** Intents a `revocation_aborted` record says never committed. */
   aborted: Set<string>;
   /**
-   * AI key retirements not in effect here, not known to have rolled back, and older than `retirementGraceMs`: they
-   * must be applied before the gate opens (a restore, or a crash after the intent). Included in `unapplied`.
+   * AI key retirements without a marker here, not confirmed, not known to have rolled back, and older than
+   * RETIREMENT_SETTLE_MS: lost by a restore, or the origin crashed before settling. Applied before the gate opens
+   * (fail-safe). Included in `unapplied`.
    */
   unresolvedRetirements: StoredErasureLedgerEntry[];
+  /** The same, but younger than RETIREMENT_SETTLE_MS: possibly still in flight. Never applied; in `pending`. */
+  settlingRetirements: StoredErasureLedgerEntry[];
+  /** Retirements this database decided rolled back (marker note `aborted`) whose abort the ledger does not hold yet. */
+  abortsToRecord: StoredErasureLedgerEntry[];
 }
 
 /** Keyed hash of a member's user id for a revocation entry (the ledger never stores the id itself). */
@@ -121,6 +145,27 @@ export class ErasureLedgerService implements OnModuleDestroy {
       .onConflictDoNothing();
   }
 
+  /**
+   * Step 2 for a retirement: inserts the marker only if no marker exists, waiting at most MARKER_LOCK_WAIT_MS for one
+   * another transaction is still committing. The marker's primary key is the single decision point for the outcome:
+   * whichever transaction inserts it first (the change itself, a settlement recording an abort, or a replay) decides,
+   * and every other one sees the conflict. Returns whether this call inserted it.
+   */
+  async claimMarker(tx: NodePgDatabase, entry: StoredErasureLedgerEntry, source: 'live' | 'replay', note: string | null = null): Promise<boolean> {
+    if (!this.sink?.durable) return true;
+    let inserted = 0;
+    await lockWithin(tx, MARKER_LOCK_WAIT_MS, 'erasure-ledger-marker', async () => {
+      inserted = (
+        await tx
+          .insert(erasureLedgerApplied)
+          .values({ eventId: entry.eventId, workspaceId: entry.body.workspaceId, kind: entry.body.kind, seq: entry.seq, source, note })
+          .onConflictDoNothing()
+          .returning({ eventId: erasureLedgerApplied.eventId })
+      ).length;
+    });
+    return inserted > 0;
+  }
+
   /** Step 3, best effort: a missing confirmation is repaired by the gate from the marker. */
   async confirm(eventId: string): Promise<void> {
     try {
@@ -174,21 +219,26 @@ export class ErasureLedgerService implements OnModuleDestroy {
 
   /**
    * A retirement that must survive a restore (an AI key revoked or replaced). Unlike runRevocation it is fail-closed
-   * and settles its own outcome in the ledger, so a restore can never silently bring the retired key back:
+   * and settles its own outcome, so a restore can never silently bring the retired key back:
    *
    * 1. the intent is appended first; if the ledger cannot record it, nothing changes and the caller gets 503
    *    (`refusedMessage`);
-   * 2. `perform` calls `mark(tx)` inside its transaction only if it changed something;
-   * 3. committed with a mark: confirmed. Finished without a change: an abort record. Failed: this database is asked
-   *    whether the marker committed (confirm) or not (abort record). If that cannot be told, or the record cannot be
-   *    written, the intent stays unresolved, and an unresolved retirement is applied by replay (fail-safe: the worst
-   *    case retires a key the caller was retiring anyway).
+   * 2. `perform` calls `mark(tx)` inside its transaction only if it changed something. `mark` claims the marker
+   *    (claimMarker); if a resolver already decided this retirement, or RETIREMENT_ORIGIN_DEADLINE_MS has passed, it
+   *    throws 503 and the transaction rolls back;
+   * 3. committed with a mark: confirmed. Otherwise (no change, an error, or an unknown COMMIT outcome) settle() claims
+   *    the marker as `aborted`: that insert waits for a commit still in progress and, once it succeeds, the change can
+   *    never commit. Confirmed if the change's marker won, an abort record appended if the abort did.
+   *
+   * If settlement cannot reach the database, the intent stays unresolved: after RETIREMENT_SETTLE_MS replay applies it
+   * (fail-safe: the worst case retires a key the caller was replacing).
    */
   async runRetirement<T>(
     body: Extract<ErasureLedgerBody, { kind: 'ai_credential_revocation' }>,
     perform: (mark: (tx: NodePgDatabase) => Promise<void>) => Promise<T>,
     refusedMessage: string,
   ): Promise<T> {
+    const started = Date.now();
     const entry: ErasureLedgerEntry = { eventId: `${body.kind}:${randomUUID()}`, recordedAt: new Date().toISOString(), body };
     let stored: StoredErasureLedgerEntry;
     try {
@@ -201,37 +251,55 @@ export class ErasureLedgerService implements OnModuleDestroy {
     let result: T;
     try {
       result = await perform(async (tx) => {
+        // Past the deadline a resolver may already treat this retirement as abandoned (see RETIREMENT_SETTLE_MS).
+        if (Date.now() - started > RETIREMENT_ORIGIN_DEADLINE_MS) throw new ServiceUnavailableError(refusedMessage);
+        if (!(await this.claimMarker(tx, stored, 'live'))) throw new ServiceUnavailableError(refusedMessage);
         marked = true;
-        await this.markApplied(tx, stored, 'live');
       });
     } catch (error) {
-      await this.settleFailed(stored);
+      await this.settle(stored);
       throw error;
     }
     if (marked) await this.confirm(stored.eventId);
-    else await this.recordAborted(stored);
+    else await this.settle(stored);
     return result;
   }
 
-  /** After `perform` failed: its marker commits only with its change, so this database says which way it went. */
-  private async settleFailed(stored: StoredErasureLedgerEntry): Promise<void> {
-    let committed: boolean;
-    try {
-      const rows = await this.database.client
-        .select({ eventId: erasureLedgerApplied.eventId })
-        .from(erasureLedgerApplied)
-        .where(eq(erasureLedgerApplied.eventId, stored.eventId));
-      committed = rows.length > 0;
-    } catch {
-      this.logger.event('warn', 'Retirement outcome unknown; replay will apply it', 'ErasureLedger', { eventId: stored.eventId });
+  /**
+   * After a retirement finished without a committed mark, or failed: decides its outcome in this database (see
+   * runRetirement step 3), retrying briefly. Never infers an abort from a marker that is merely not visible yet.
+   */
+  private async settle(stored: StoredErasureLedgerEntry): Promise<void> {
+    if (!this.sink?.durable) {
+      await this.recordAborted(stored);
       return;
     }
-    if (committed) await this.confirm(stored.eventId);
-    else await this.recordAborted(stored);
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const note = await this.database.transaction(async (tx) => {
+          if (await this.claimMarker(tx, stored, 'live', ABORTED_NOTE)) return ABORTED_NOTE;
+          const [row] = await tx.select({ note: erasureLedgerApplied.note }).from(erasureLedgerApplied).where(eq(erasureLedgerApplied.eventId, stored.eventId));
+          return row ? row.note : undefined;
+        });
+        if (note === null) await this.confirm(stored.eventId);
+        else if (note === ABORTED_NOTE) await this.recordAborted(stored);
+        // Another note: a replay decided it (it confirms what it applied). undefined: cannot happen (markers are kept).
+        return;
+      } catch (error) {
+        if (attempt >= SETTLE_BACKOFF_MS.length) {
+          this.logger.event('warn', 'Retirement outcome not settled; replay applies it after the settle period', 'ErasureLedger', {
+            eventId: stored.eventId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, SETTLE_BACKOFF_MS[attempt]));
+      }
+    }
   }
 
-  /** Best effort: without this record the intent stays unresolved and replay applies it. */
-  private async recordAborted(stored: StoredErasureLedgerEntry): Promise<void> {
+  /** Best effort: the `aborted` marker keeps the decision here, and the gate appends this record later if it fails. */
+  async recordAborted(stored: StoredErasureLedgerEntry): Promise<void> {
     try {
       await this.append({
         eventId: `${stored.eventId}:aborted`,
@@ -239,7 +307,7 @@ export class ErasureLedgerService implements OnModuleDestroy {
         body: { kind: 'revocation_aborted', workspaceId: stored.body.workspaceId, forEventId: stored.eventId },
       });
     } catch {
-      this.logger.event('warn', 'Rolled-back retirement not recorded as aborted; replay will apply it', 'ErasureLedger', {
+      this.logger.event('warn', 'Rolled-back retirement not recorded in the ledger yet; the gate will retry', 'ErasureLedger', {
         eventId: stored.eventId,
       });
     }
@@ -277,7 +345,7 @@ export class ErasureLedgerService implements OnModuleDestroy {
   }
 
   /** Reads the ledger, confirmations and checkpoint, and compares them with this database's markers. Read-only. */
-  async status(options: { graceMs: number; now?: Date; retirementGraceMs?: number }): Promise<LedgerStatus> {
+  async status(options: { graceMs: number; now?: Date }): Promise<LedgerStatus> {
     if (!this.sink) {
       throw new ServiceUnavailableError('The erasure ledger is not configured.');
     }
@@ -291,24 +359,25 @@ export class ErasureLedgerService implements OnModuleDestroy {
     const marked = new Set(markers.map((row) => row.eventId));
     // A marker with a note had no effect here (skipped, subject absent): never confirmed, or a restore would apply it.
     const inEffect = new Set(markers.filter((row) => row.note === null).map((row) => row.eventId));
+    const abortedHere = new Set(markers.filter((row) => row.note === ABORTED_NOTE).map((row) => row.eventId));
     const inLedger = new Set(entries.map((entry) => entry.eventId));
     const markersMissingFromLedger = [...marked].filter((eventId) => !inLedger.has(eventId));
     const cutoff = (options.now ?? new Date()).getTime() - options.graceMs;
     const missing = entries.filter((entry) => !marked.has(entry.eventId));
     const restoreDetected = missing.filter((entry) => confirmations.has(entry.eventId));
     const aborted = new Set(entries.flatMap((entry) => (entry.body.kind === 'revocation_aborted' ? [entry.body.forEventId] : [])));
-    // An AI key retirement is applied unless known to have rolled back, so a restore cannot bring the key back.
-    // At first reconciliation after start (retirementGraceMs 0) even a young one is applied before the gate opens.
-    const retirementCutoff = (options.now ?? new Date()).getTime() - (options.retirementGraceMs ?? options.graceMs);
-    const unresolvedRetirements = missing.filter(
-      (entry) =>
-        entry.body.kind === 'ai_credential_revocation' &&
-        !aborted.has(entry.eventId) &&
-        !confirmations.has(entry.eventId) &&
-        Date.parse(entry.recordedAt) <= retirementCutoff,
+    // An AI key retirement is applied unless known to have rolled back, so a restore cannot bring the key back; but
+    // only once it is too old to still be in flight on another instance.
+    const now = (options.now ?? new Date()).getTime();
+    const unresolved = missing.filter(
+      (entry) => entry.body.kind === 'ai_credential_revocation' && !aborted.has(entry.eventId) && !confirmations.has(entry.eventId),
     );
+    const settled = (entry: StoredErasureLedgerEntry) => Date.parse(entry.recordedAt) <= now - RETIREMENT_SETTLE_MS;
+    const unresolvedRetirements = unresolved.filter(settled);
+    const settlingRetirements = unresolved.filter((entry) => !settled(entry));
     const due = (entry: StoredErasureLedgerEntry) =>
-      confirmations.has(entry.eventId) || Date.parse(entry.recordedAt) <= cutoff || unresolvedRetirements.includes(entry);
+      !settlingRetirements.includes(entry) &&
+      (confirmations.has(entry.eventId) || Date.parse(entry.recordedAt) <= cutoff || unresolvedRetirements.includes(entry));
     return {
       integrityOk: chain.problems.length === 0 && !chain.headMismatch && markersMissingFromLedger.length === 0,
       chainProblems: chain.problems,
@@ -324,6 +393,8 @@ export class ErasureLedgerService implements OnModuleDestroy {
       confirmations,
       aborted,
       unresolvedRetirements,
+      settlingRetirements,
+      abortsToRecord: entries.filter((entry) => abortedHere.has(entry.eventId) && !aborted.has(entry.eventId)),
     };
   }
 }

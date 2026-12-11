@@ -4,7 +4,7 @@ import { StructuredLoggerService } from '../../common/logging/structured-logger.
 import type { Env } from '../../config/env.schema';
 import { ErasureLedgerGateState } from './erasure-ledger-gate.state';
 import { ErasureLedgerReplayService } from './erasure-ledger-replay.service';
-import { ErasureLedgerService } from './erasure-ledger.service';
+import { ErasureLedgerService, RETIREMENT_SETTLE_MS } from './erasure-ledger.service';
 
 /**
  * Post-restore reconciliation (doc 33). With a ledger configured, the application starts CLOSED (RestoreGateGuard
@@ -17,10 +17,11 @@ import { ErasureLedgerService } from './erasure-ledger.service';
  * - older unconfirmed intents (a crash between intent and commit): replayed (erasures) or closed out (revocations)
  *   while open; they were never reported as done.
  * - markers without a confirmation (a crash after commit): confirmations repaired.
- * - AI key retirements not in effect here and not known to have rolled back: stays closed and applies them. On the
- *   first reconciliation after start even a young one counts (a restore always restarts every instance, see doc 33
- *   recovery protocol), so a restored key is never usable; later passes leave young ones to the grace period so a
- *   change still committing on another instance is not raced.
+ * - AI key retirements not in effect here and not known to have rolled back: stays closed and applies them once
+ *   older than RETIREMENT_SETTLE_MS. Until this process has reconciled once, a younger one also keeps the gate closed
+ *   (it may be a retirement a restore lost; a restore always restarts every instance, doc 33 §11.9) and a re-check is
+ *   scheduled for when it settles; it is not applied earlier, so a change still in flight on another instance is not
+ *   raced. Rolled-back retirements decided here but not yet in the ledger get their abort record appended.
  *
  * A ledger that cannot be read at boot keeps the gate closed; later, a read failure keeps the last state (logged).
  * Re-checked every ERASURE_LEDGER_GATE_INTERVAL_MS (0: at boot only). Without a ledger the gate is `disabled` (open).
@@ -31,6 +32,8 @@ export class ErasureLedgerGateService implements OnModuleDestroy {
   private running: Promise<void> | null = null;
   /** True after the first successful reconciliation of this process. */
   private reconciled = false;
+  /** One-off re-check for when the youngest unsettled retirement reaches RETIREMENT_SETTLE_MS. */
+  private settleTimer: NodeJS.Timeout | null = null;
 
   constructor(
     private readonly ledger: ErasureLedgerService,
@@ -57,6 +60,7 @@ export class ErasureLedgerGateService implements OnModuleDestroy {
 
   onModuleDestroy(): void {
     if (this.timer) clearInterval(this.timer);
+    if (this.settleTimer) clearTimeout(this.settleTimer);
   }
 
   /** One reconciliation pass; concurrent calls share the running pass. */
@@ -69,9 +73,8 @@ export class ErasureLedgerGateService implements OnModuleDestroy {
 
   private async reconcile(): Promise<void> {
     const graceMs = this.config.get('ERASURE_LEDGER_GRACE_MS', { infer: true });
-    const retirementGraceMs = this.reconciled ? graceMs : 0;
     try {
-      let status = await this.ledger.status({ graceMs, retirementGraceMs });
+      let status = await this.ledger.status({ graceMs });
       if (!status.integrityOk) {
         this.gate.set('closed', 'erasure ledger failed verification');
         this.logger.event('error', 'Erasure ledger failed verification; application kept closed', 'ErasureLedgerGate', {
@@ -93,18 +96,24 @@ export class ErasureLedgerGateService implements OnModuleDestroy {
         });
       }
       for (const eventId of status.unconfirmedApplied) await this.ledger.confirm(eventId);
+      for (const entry of status.abortsToRecord) await this.ledger.recordAborted(entry);
       if (status.unapplied.length > 0) {
-        const report = await this.replay.replay({ apply: true, graceMs, retirementGraceMs });
+        const report = await this.replay.replay({ apply: true, graceMs });
         if (report.failed) {
           this.logger.event('error', 'Erasure-ledger replay stopped; application kept in its current state', 'ErasureLedgerGate', {
             eventId: report.failed.eventId,
             remaining: report.remaining,
           });
         }
-        status = await this.ledger.status({ graceMs, retirementGraceMs });
+        status = await this.ledger.status({ graceMs });
       }
       if (!status.integrityOk || status.restoreDetected.length > 0 || status.unresolvedRetirements.length > 0) {
         this.gate.set('closed', 'reconciliation incomplete');
+        return;
+      }
+      if (!this.reconciled && status.settlingRetirements.length > 0) {
+        this.gate.set('closed', 'waiting for recent AI key changes to settle');
+        this.scheduleSettleCheck(status.settlingRetirements.map((entry) => Date.parse(entry.recordedAt)));
         return;
       }
       this.reconciled = true;
@@ -115,5 +124,15 @@ export class ErasureLedgerGateService implements OnModuleDestroy {
         state: this.gate.current.state,
       });
     }
+  }
+
+  private scheduleSettleCheck(recordedAt: number[]): void {
+    if (this.settleTimer) return;
+    const wait = Math.max(1_000, Math.max(...recordedAt) + RETIREMENT_SETTLE_MS - Date.now() + 1_000);
+    this.settleTimer = setTimeout(() => {
+      this.settleTimer = null;
+      void this.check();
+    }, wait);
+    this.settleTimer.unref();
   }
 }

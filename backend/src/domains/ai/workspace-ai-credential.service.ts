@@ -168,7 +168,7 @@ export class WorkspaceAiCredentialService {
                 ),
               )
               .returning({ id: workspaceAiCredentials.id });
-            // Unmarked, the recorded retirement stays unconfirmed and is never replayed.
+            // Unmarked, the retirement is settled as aborted (ErasureLedgerService.runRetirement) and never replayed.
             if (replaced.length === 0) throw new ConflictError(CHANGED_WHILE_SAVING);
             await mark(tx);
           }),
