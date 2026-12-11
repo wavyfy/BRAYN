@@ -3,7 +3,7 @@
 @tailwind utilities;
 
 /*
- * BRAYN design tokens — "ink on warm paper", light and dark. Colour values are RGB triplets so
+ * BRAYN design tokens — "Vercel-style monochrome: ink on near-white, black canvas in dark, one blue for links and focus", light and dark. Colour values are RGB triplets so
  * Tailwind's `rgb(var(--x) / <alpha-value>)` can apply opacity modifiers (e.g. `bg-success/10`).
  * Components use tokens only, never raw colours. Contrast is checked by lib/design-tokens.spec.ts.
  *
@@ -24,58 +24,58 @@
 @layer base {
   :root {
     color-scheme: light;
-    --background: 212 233 227;
+    --background: 244 244 244;
     --surface: 255 255 255;
-    --canvas: 247 251 250;
+    --canvas: 250 250 250;
     --surface-elevated: 255 255 255;
-    --subtle: 234 244 241;
-    --foreground: 10 28 26;
-    --muted-foreground: 62 88 83;
-    --border: 204 222 217;
-    --border-strong: 170 197 190;
-    --control: 112 142 134;
-    --primary: 0 84 78;
+    --subtle: 244 244 244;
+    --foreground: 23 23 23;
+    --muted-foreground: 100 100 100;
+    --border: 235 235 235;
+    --border-strong: 212 212 212;
+    --control: 133 133 133;
+    --primary: 23 23 23;
     --primary-foreground: 255 255 255;
-    --accent: 0 106 97;
+    --accent: 7 97 209;
     --accent-foreground: 255 255 255;
-    --accent-soft: 198 232 224;
-    --ink: 6 52 48;
-    --ink-foreground: 243 250 248;
-    --ink-muted: 188 214 207;
+    --accent-soft: 238 238 238;
+    --ink: 23 23 23;
+    --ink-foreground: 250 250 250;
+    --ink-muted: 190 190 190;
     --success: 4 120 87;
     --warning: 160 72 6;
-    --danger: 185 48 48;
-    --info: 3 105 161;
-    --focus: 0 106 97;
-    --shadow-panel: 0 1px 2px 0 rgb(28 25 23 / 0.04);
-    --shadow-raised: 0 1px 2px 0 rgb(28 25 23 / 0.04), 0 4px 12px -4px rgb(28 25 23 / 0.06);
+    --danger: 197 0 0;
+    --info: 7 97 209;
+    --focus: 0 112 243;
+    --shadow-panel: 0 0 0 1px rgb(0 0 0 / 0.03);
+    --shadow-raised: 0 0 0 1px rgb(0 0 0 / 0.04), 0 2px 8px -2px rgb(0 0 0 / 0.08);
   }
 
   :root[data-theme='dark'] {
     color-scheme: dark;
-    --background: 5 15 17;
-    --surface: 16 30 32;
-    --canvas: 10 22 24;
-    --surface-elevated: 23 40 42;
-    --subtle: 23 39 41;
-    --foreground: 232 246 243;
-    --muted-foreground: 150 180 175;
-    --border: 32 54 56;
-    --border-strong: 52 84 86;
-    --control: 98 132 130;
-    --primary: 62 222 198;
-    --primary-foreground: 3 30 27;
-    --accent: 45 226 200;
-    --accent-foreground: 3 30 27;
-    --accent-soft: 13 70 66;
-    --ink: 9 72 66;
-    --ink-foreground: 236 248 245;
-    --ink-muted: 172 210 202;
+    --background: 0 0 0;
+    --surface: 17 17 17;
+    --canvas: 10 10 10;
+    --surface-elevated: 26 26 26;
+    --subtle: 23 23 23;
+    --foreground: 237 237 237;
+    --muted-foreground: 161 161 161;
+    --border: 46 46 46;
+    --border-strong: 72 72 72;
+    --control: 120 120 120;
+    --primary: 237 237 237;
+    --primary-foreground: 10 10 10;
+    --accent: 82 168 255;
+    --accent-foreground: 0 20 50;
+    --accent-soft: 38 38 38;
+    --ink: 32 32 32;
+    --ink-foreground: 245 245 245;
+    --ink-muted: 190 190 190;
     --success: 74 202 138;
     --warning: 240 170 72;
     --danger: 248 124 124;
-    --info: 96 181 235;
-    --focus: 94 240 220;
+    --info: 82 168 255;
+    --focus: 82 168 255;
     --shadow-panel: 0 1px 2px 0 rgb(0 0 0 / 0.4);
     --shadow-raised: 0 1px 2px 0 rgb(0 0 0 / 0.4), 0 8px 20px -6px rgb(0 0 0 / 0.55);
   }
@@ -83,29 +83,29 @@
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme='light']) {
       color-scheme: dark;
-      --background: 5 15 17;
-      --surface: 16 30 32;
-      --canvas: 10 22 24;
-      --surface-elevated: 23 40 42;
-      --subtle: 23 39 41;
-      --foreground: 232 246 243;
-      --muted-foreground: 150 180 175;
-      --border: 32 54 56;
-      --border-strong: 52 84 86;
-      --control: 98 132 130;
-      --primary: 62 222 198;
-      --primary-foreground: 3 30 27;
-      --accent: 45 226 200;
-      --accent-foreground: 3 30 27;
-      --accent-soft: 13 70 66;
-      --ink: 9 72 66;
-      --ink-foreground: 236 248 245;
-      --ink-muted: 172 210 202;
+      --background: 0 0 0;
+      --surface: 17 17 17;
+      --canvas: 10 10 10;
+      --surface-elevated: 26 26 26;
+      --subtle: 23 23 23;
+      --foreground: 237 237 237;
+      --muted-foreground: 161 161 161;
+      --border: 46 46 46;
+      --border-strong: 72 72 72;
+      --control: 120 120 120;
+      --primary: 237 237 237;
+      --primary-foreground: 10 10 10;
+      --accent: 82 168 255;
+      --accent-foreground: 0 20 50;
+      --accent-soft: 38 38 38;
+      --ink: 32 32 32;
+      --ink-foreground: 245 245 245;
+      --ink-muted: 190 190 190;
       --success: 74 202 138;
       --warning: 240 170 72;
       --danger: 248 124 124;
-      --info: 96 181 235;
-      --focus: 94 240 220;
+      --info: 82 168 255;
+      --focus: 82 168 255;
       --shadow-panel: 0 1px 2px 0 rgb(0 0 0 / 0.4);
       --shadow-raised: 0 1px 2px 0 rgb(0 0 0 / 0.4), 0 8px 20px -6px rgb(0 0 0 / 0.55);
     }
