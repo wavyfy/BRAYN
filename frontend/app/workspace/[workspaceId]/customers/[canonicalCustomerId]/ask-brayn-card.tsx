@@ -1,7 +1,8 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import { askMerchantBusinessAnalyst } from '@/app/actions';
+import { askMerchantBusinessAnalyst, type AnalystSource } from '@/app/actions';
+import { AnswerSources } from '../../analyst/workspace-analyst-form';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
@@ -60,6 +61,7 @@ export function AskBraynCard({
   const [question, setQuestion] = useState('');
   const [asked, setAsked] = useState<string | null>(null);
   const [answer, setAnswer] = useState<string | null>(null);
+  const [sources, setSources] = useState<AnalystSource[]>([]);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
@@ -82,6 +84,7 @@ export function AskBraynCard({
     try {
       const result = await askMerchantBusinessAnalyst(workspaceId, submitted, canonicalCustomerId);
       setAnswer(result.answer);
+      setSources(result.sources ?? []);
     } catch {
       setError('BRAYN couldn’t answer this question right now. Your question is still in the box — try again in a moment.');
     } finally {
@@ -192,6 +195,7 @@ export function AskBraynCard({
                   {answer && (
                     <>
                       <AnswerMarkdown source={answer} />
+                      <AnswerSources workspaceId={workspaceId} sources={sources} />
                       {CURRENCY_SYMBOL.test(answer) && (
                         <p className="mt-3 text-xs text-muted-foreground">
                           BRAYN doesn’t record a currency for these amounts yet — any currency symbol above is the analyst’s wording.

@@ -55,7 +55,8 @@ export async function apiFetch(path: string, init?: RequestInit) {
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       // Only bodyless requests (e.g. POST .../import, DELETE .../:provider) skip this —
       // Fastify rejects a declared JSON content-type paired with a genuinely empty body.
-      ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+      // A FormData body (file upload) gets its multipart boundary header from fetch itself.
+      ...(typeof init?.body === 'string' ? { 'Content-Type': 'application/json' } : {}),
     },
     cache: 'no-store',
   });

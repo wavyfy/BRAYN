@@ -9,6 +9,8 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { SectionHeader } from '@/components/ui/section';
 import { formatDateTime, formatRelative } from '@/lib/format';
 import { CreateEntryForm } from './create-entry-form';
+import { KnowledgeDocumentList, UploadDocumentForm } from './knowledge-documents';
+import type { KnowledgeDocument } from '@/app/actions';
 
 type Entry = { id: string; type: 'knowledge' | 'policy'; title: string; content: string; version: number; updatedAt: string };
 type WorkspaceSummary = { id: string; name: string; role: string };
@@ -27,11 +29,12 @@ export default async function KnowledgePage(props: {
   // The list endpoint supports `?type=knowledge|policy`; anything else means "all".
   const type = searchParams.type === 'knowledge' || searchParams.type === 'policy' ? searchParams.type : undefined;
 
-  let entries: Entry[], memberships: WorkspaceSummary[];
+  let entries: Entry[], memberships: WorkspaceSummary[], documents: KnowledgeDocument[];
   try {
-    [entries, memberships] = await Promise.all([
+    [entries, memberships, documents] = await Promise.all([
       apiFetch(`/api/v1/workspaces/${workspaceId}/knowledge${type ? `?type=${type}` : ''}`),
       apiFetch('/api/v1/users/me/workspaces'),
+      apiFetch(`/api/v1/workspaces/${workspaceId}/knowledge-documents`),
     ]);
   } catch (error) {
     if (error instanceof ApiError) {
@@ -115,15 +118,42 @@ export default async function KnowledgePage(props: {
                   ))}
               </div>
             )}
+
+            <div className="mt-10">
+              <SectionHeader
+                title="Documents"
+                count={documents.length > 0 ? `${documents.length} ${documents.length === 1 ? 'file' : 'files'}` : undefined}
+                description="Uploaded files BRAYN can search as background knowledge. Documents never act as policies."
+              />
+              {documents.length === 0 ? (
+                <div className="mt-4 overflow-hidden rounded-xl border border-border bg-surface shadow-panel">
+                  <EmptyState
+                    icon={<KnowledgeIcon />}
+                    title="No documents yet"
+                    message={canManage ? 'Upload a handbook, FAQ or terms document so Ask BRAYN can cite it.' : 'An owner or admin can upload documents for BRAYN to use.'}
+                  />
+                </div>
+              ) : (
+                <KnowledgeDocumentList workspaceId={workspaceId} documents={documents} canManage={canManage} />
+              )}
+            </div>
           </section>
 
           {canManage && (
-            <Card className="p-4">
-              <SectionHeader title="New entry" description="Knowledge describes your business; policies are rules BRAYN must respect." />
-              <div className="mt-4">
-                <CreateEntryForm workspaceId={workspaceId} />
-              </div>
-            </Card>
+            <div className="space-y-6">
+              <Card className="p-4">
+                <SectionHeader title="New entry" description="Knowledge describes your business; policies are rules BRAYN must respect." />
+                <div className="mt-4">
+                  <CreateEntryForm workspaceId={workspaceId} />
+                </div>
+              </Card>
+              <Card className="p-4">
+                <SectionHeader title="Upload document" description="BRAYN extracts the text and keeps it as searchable knowledge." />
+                <div className="mt-4">
+                  <UploadDocumentForm workspaceId={workspaceId} />
+                </div>
+              </Card>
+            </div>
           )}
         </div>
       </PageBody>
