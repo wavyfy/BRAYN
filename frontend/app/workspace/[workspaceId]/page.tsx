@@ -2,6 +2,8 @@ import Link from 'next/link';
 import { apiFetch, ApiError } from '@/lib/api';
 import { ImportantPendingActions, type NotificationsPage } from './important-pending-actions';
 import { OnboardingChecklist } from './onboarding-checklist';
+import { AiSetupCard } from './ai-setup-card';
+import { loadAiProviderStatus } from '@/lib/ai-provider-status';
 import { NeedsAttention } from './needs-attention';
 import { BriefingBand } from './briefing-band';
 import { formatMoney, AMOUNT_UNIT_NOTE } from '@/lib/money';
@@ -141,6 +143,8 @@ export default async function WorkspacePage(props: { params: Promise<{ workspace
       )
     : null;
   const onboarding = deriveOnboarding(dashboard.integrations, commerceImport);
+  // BYOK onboarding step; an unreadable status shows nothing here (the AI pages explain it themselves).
+  const aiStatus = await loadAiProviderStatus(workspace.id);
 
   return (
     <main>
@@ -160,6 +164,7 @@ export default async function WorkspacePage(props: { params: Promise<{ workspace
       <PageBody className="space-y-6">
         {/* While setup is unfinished the guide leads; afterwards its optional next steps move to the rail. */}
         {!onboarding.complete && <OnboardingChecklist workspaceId={workspace.id} state={onboarding} canManage={canManage} />}
+        {aiStatus && <AiSetupCard workspaceId={workspace.id} status={aiStatus} canManage={canManage} />}
 
         <BriefingBand workspaceId={workspace.id} dashboard={dashboard} showCustomerLinks={showCustomerLinks} />
 

@@ -414,6 +414,13 @@
       "when": 1796929573935,
       "tag": "0058_erasure_ledger_applied",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1796976574243,
+      "tag": "0059_workspace_ai_credentials",
+      "breakpoints": true
     }
   ]
 }

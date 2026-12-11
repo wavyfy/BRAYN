@@ -62,13 +62,28 @@ export const envSchema = z.object({
   // Exactly 'true' | 'false'; anything else fails startup rather than guessing.
   SHOPIFY_CREDENTIAL_KEEPALIVE_ENABLED: z.enum(['true', 'false']).default('false'),
 
-  // AI provider — OpenAI (locked, doc 02 Pre-Implementation Decisions,
-  // doc 12 AI Architecture). Optional, same convention as
-  // SHOPIFY_APP_CLIENT_*: absent in environments that don't need a real AI
-  // call (most test runs); OpenAiAdapter fails closed if generate() is
-  // actually invoked without it configured. Non-empty when present — a
-  // blank secret is a misconfiguration, not "unset".
-  OPENAI_API_KEY: z.string().min(1).optional(),
+  // AI provider — OpenAI (locked, doc 02 / doc 12). BYOK: every workspace supplies its own key
+  // (workspace_ai_credentials). There is deliberately NO deployment-wide OpenAI key: a merchant request must
+  // never run on a platform-funded key. A leftover OPENAI_API_KEY in an environment is ignored.
+  // Models a workspace may select; AI_MODEL is always included and is the default for new credentials.
+  AI_SUPPORTED_MODELS: z.string().default(''),
+  // Per-workspace usage controls on the merchant's own key: requests per UTC day, and concurrent requests per
+  // API instance.
+  AI_WORKSPACE_DAILY_REQUEST_LIMIT: z.coerce.number().int().positive().default(500),
+  AI_WORKSPACE_MAX_CONCURRENCY: z.coerce.number().int().positive().default(3),
+  // Live key checks (validate/save/model change) per user per hour, counted in PostgreSQL so the bound holds across
+  // instances and without Redis.
+  AI_CREDENTIAL_CHECKS_PER_HOUR: z.coerce.number().int().positive().default(20),
+  // The only endpoint merchant keys are sent to. Set explicitly so the SDK's own OPENAI_BASE_URL env default can
+  // never redirect them. HTTPS required; plain HTTP only for a loopback stub in local testing.
+  AI_OPENAI_BASE_URL: z
+    .string()
+    .url()
+    .default('https://api.openai.com/v1')
+    .refine((value) => {
+      const url = new URL(value);
+      return url.protocol === 'https:' || (url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname));
+    }, 'AI_OPENAI_BASE_URL must use https (http is allowed only for a loopback test stub).'),
   // Default model — doc 12 "Model/provider selection should be
   // configurable through the AI Gateway", never hard-coded in an adapter.
   AI_MODEL: z.string().min(1).default('gpt-5.6-luna'),
