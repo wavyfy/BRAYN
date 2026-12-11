@@ -1,227 +1,107 @@
 import { describe, expect, it, vi } from 'vitest';
+import {
+  AiCredentialInvalidError,
+  AiNotConfiguredError,
+  AiQuotaExceededError,
+  AiUsageLimitError,
+  ProviderError,
+} from '../../common/errors/app-error';
+import type { StructuredLoggerService } from '../../common/logging/structured-logger.service';
 import { AiGatewayService } from './ai-gateway.service';
-import { ValidationError } from '../../common/errors/app-error';
-import { StructuredLoggerService } from '../../common/logging/structured-logger.service';
-import { RequestContext } from '../../common/logging/request-context';
-import type { AiGenerateRequest, AiGenerateResult, AiProvider } from './ai-provider.interface';
+import { AiProviderFailure, type AiGenerateResult, type AiProvider } from './ai-provider.interface';
+import type { WorkspaceAiCredentialService } from './workspace-ai-credential.service';
+import type { WorkspaceAiUsageService } from './workspace-ai-usage.service';
 
-function makeProvider(overrides: Partial<AiProvider> = {}): AiProvider {
-  return {
-    name: 'test-provider',
-    generate: vi.fn(async () => ({ content: 'ok', model: 'test-model', provider: 'test-provider' })),
-    ...overrides,
-  };
+const REQUEST = { workspaceId: 'ws_1', messages: [{ role: 'user' as const, content: 'secret prompt text' }], capability: 'test-cap' };
+const RESOLVED = { apiKey: 'sk-workspace-key-0000000000000000', model: 'gpt-5.6-luna', id: 'cred_1', version: 7 };
+const RESULT: AiGenerateResult = {
+  content: 'hello',
+  model: 'gpt-5.6-luna',
+  provider: 'openai',
+  usage: { inputTokens: 10, outputTokens: 5, totalTokens: 15 },
+};
+
+function setup(overrides: { provider?: Partial<AiProvider>; credentials?: Partial<WorkspaceAiCredentialService>; usage?: Partial<WorkspaceAiUsageService> } = {}) {
+  const release = vi.fn();
+  const provider = { name: 'openai', generate: vi.fn(async () => RESULT), verify: vi.fn(), ...overrides.provider } as unknown as AiProvider;
+  const credentials = {
+    resolveForUse: vi.fn(async () => RESOLVED),
+    recordFailure: vi.fn(async () => undefined),
+    recordSuccess: vi.fn(async () => undefined),
+    ...overrides.credentials,
+  } as unknown as WorkspaceAiCredentialService;
+  const usage = { acquire: vi.fn(async () => release), recordTokens: vi.fn(async () => undefined), ...overrides.usage } as unknown as WorkspaceAiUsageService;
+  const logger = { event: vi.fn() } as unknown as StructuredLoggerService;
+  return { gateway: new AiGatewayService(provider, logger, credentials, usage), provider, credentials, usage, logger, release };
 }
 
-function makeLogger(): StructuredLoggerService {
-  return { event: vi.fn() } as unknown as StructuredLoggerService;
-}
+describe('AiGatewayService (BYOK)', () => {
+  it('runs the call on the workspace credential and model, records tokens and success, and releases the slot', async () => {
+    const { gateway, provider, credentials, usage, release } = setup();
 
-const request: AiGenerateRequest = { messages: [{ role: 'user', content: 'hello' }] };
+    const result = await gateway.generate(REQUEST);
 
-describe('AiGatewayService', () => {
-  it('constructs with an injected AiProvider and logger', () => {
-    const gateway = new AiGatewayService(makeProvider(), makeLogger());
-
-    expect(gateway).toBeInstanceOf(AiGatewayService);
+    expect(credentials.resolveForUse).toHaveBeenCalledWith('ws_1');
+    expect(provider.generate).toHaveBeenCalledWith(REQUEST, { apiKey: RESOLVED.apiKey, model: RESOLVED.model });
+    expect(usage.recordTokens).toHaveBeenCalledWith('ws_1', 10, 5);
+    expect(credentials.recordSuccess).toHaveBeenCalledWith(expect.objectContaining({ id: 'cred_1', version: 7 }));
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({ content: 'hello', latencyMs: expect.any(Number) });
   });
 
-  it('delegates generate() to the provider and passes its result through', async () => {
-    const result: AiGenerateResult = { content: 'hello back', model: 'gpt-5.6-luna', provider: 'openai' };
-    const provider = makeProvider({ generate: vi.fn(async () => result) });
-    const gateway = new AiGatewayService(provider, makeLogger());
-
-    const actual = await gateway.generate(request);
-
-    expect(provider.generate).toHaveBeenCalledWith(request);
-    expect(actual).toEqual(expect.objectContaining(result));
+  it('never calls the provider when the workspace has no credential (no platform fallback)', async () => {
+    const { gateway, provider, usage } = setup({ credentials: { resolveForUse: vi.fn(async () => Promise.reject(new AiNotConfiguredError())) } });
+    await expect(gateway.generate(REQUEST)).rejects.toBeInstanceOf(AiNotConfiguredError);
+    expect(provider.generate).not.toHaveBeenCalled();
+    expect(usage.acquire).not.toHaveBeenCalled();
   });
 
-  it('attaches latencyMs measured around the provider call', async () => {
-    const provider = makeProvider({
-      generate: vi.fn(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 5));
-        return { content: 'ok', model: 'test-model', provider: 'test-provider' };
-      }),
-    });
-    const gateway = new AiGatewayService(provider, makeLogger());
-
-    const actual = await gateway.generate(request);
-
-    expect(actual.latencyMs).toBeGreaterThanOrEqual(0);
-    expect(typeof actual.latencyMs).toBe('number');
+  it('never calls the provider when the usage limit is reached', async () => {
+    const { gateway, provider } = setup({ usage: { acquire: vi.fn(async () => Promise.reject(new AiUsageLimitError())) } });
+    await expect(gateway.generate(REQUEST)).rejects.toBeInstanceOf(AiUsageLimitError);
+    expect(provider.generate).not.toHaveBeenCalled();
   });
 
-  it('preserves usage metadata returned by the provider', async () => {
-    const usage = { inputTokens: 10, outputTokens: 5, totalTokens: 15 };
-    const provider = makeProvider({
-      generate: vi.fn(async () => ({ content: 'ok', model: 'test-model', provider: 'test-provider', usage })),
-    });
-    const gateway = new AiGatewayService(provider, makeLogger());
+  it.each([
+    ['invalid_key', AiCredentialInvalidError],
+    ['permission_denied', AiCredentialInvalidError],
+    ['model_unavailable', AiCredentialInvalidError],
+    ['quota_exceeded', AiQuotaExceededError],
+    ['unavailable', ProviderError],
+  ] as const)('maps a %s failure, records it against the credential id and version used, and releases the slot', async (kind, ErrorClass) => {
+    const { gateway, credentials, release } = setup({ provider: { generate: vi.fn(async () => Promise.reject(new AiProviderFailure(kind))) } });
 
-    const actual = await gateway.generate(request);
-
-    expect(actual.usage).toEqual(usage);
+    await expect(gateway.generate(REQUEST)).rejects.toBeInstanceOf(ErrorClass);
+    expect(credentials.recordFailure).toHaveBeenCalledWith(expect.objectContaining({ id: 'cred_1', version: 7 }), kind);
+    expect(release).toHaveBeenCalledTimes(1);
   });
 
-  it('propagates an existing AppError from the provider unchanged', async () => {
-    const thrown = new ValidationError('bad request shape');
-    const provider = makeProvider({
-      generate: vi.fn(async () => {
-        throw thrown;
-      }),
-    });
-    const gateway = new AiGatewayService(provider, makeLogger());
-
-    await expect(gateway.generate(request)).rejects.toBe(thrown);
+  it('turns an unexpected error into a generic ProviderError without its message', async () => {
+    const { gateway } = setup({ provider: { generate: vi.fn(async () => Promise.reject(new Error('raw sk-leak detail'))) } });
+    const error = await gateway.generate(REQUEST).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ProviderError);
+    expect((error as Error).message).not.toContain('sk-leak');
   });
 
-  it('normalizes a non-AppError provider failure into a ProviderError', async () => {
-    const provider = makeProvider({
-      generate: vi.fn(async () => {
-        throw new Error('network reset');
-      }),
-    });
-    const gateway = new AiGatewayService(provider, makeLogger());
+  it('logs workspace, model, capability and tokens — never the key or prompt content', async () => {
+    const { gateway, logger } = setup();
+    await gateway.generate({ ...REQUEST, tools: [{ name: 'recommendation.dismiss', description: 'd', parameters: {} }] });
 
-    await expect(gateway.generate(request)).rejects.toThrow(/AI provider "test-provider" request failed: network reset/);
-    await expect(gateway.generate(request)).rejects.toEqual(expect.objectContaining({ code: 'PROVIDER_ERROR' }));
+    expect(logger.event).toHaveBeenCalledWith(
+      'log',
+      'AI request succeeded',
+      'AiGatewayService',
+      expect.objectContaining({ workspaceId: 'ws_1', model: 'gpt-5.6-luna', capability: 'test-cap', totalTokens: 15, toolsOffered: ['recommendation.dismiss'] }),
+    );
+    const logged = JSON.stringify((logger.event as ReturnType<typeof vi.fn>).mock.calls);
+    expect(logged).not.toContain(RESOLVED.apiKey);
+    expect(logged).not.toContain('secret prompt text');
   });
 
-  describe('observability', () => {
-    it('logs one success event with provider, model, capability, latency and token usage', async () => {
-      const usage = { inputTokens: 10, outputTokens: 5, totalTokens: 15 };
-      const provider = makeProvider({
-        generate: vi.fn(async () => ({ content: 'ok', model: 'gpt-5.6-luna', provider: 'openai', usage })),
-      });
-      const logger = makeLogger();
-      const gateway = new AiGatewayService(provider, logger);
-
-      await gateway.generate({ ...request, capability: 'merchant-business-analyst' });
-
-      expect(logger.event).toHaveBeenCalledTimes(1);
-      expect(logger.event).toHaveBeenCalledWith(
-        'log',
-        'AI request succeeded',
-        'AiGatewayService',
-        expect.objectContaining({
-          provider: 'openai',
-          model: 'gpt-5.6-luna',
-          capability: 'merchant-business-analyst',
-          latencyMs: expect.any(Number),
-          inputTokens: 10,
-          outputTokens: 5,
-          totalTokens: 15,
-        }),
-      );
-    });
-
-    it('leaves capability undefined when the caller does not supply one (no agents exist yet)', async () => {
-      const provider = makeProvider();
-      const logger = makeLogger();
-      const gateway = new AiGatewayService(provider, logger);
-
-      await gateway.generate(request);
-
-      expect(logger.event).toHaveBeenCalledWith(
-        'log',
-        'AI request succeeded',
-        'AiGatewayService',
-        expect.objectContaining({ capability: undefined }),
-      );
-    });
-
-    it('logs one failure event with provider, attempted model, capability, latency and normalized error type', async () => {
-      const provider = makeProvider({
-        generate: vi.fn(async () => {
-          throw new Error('network reset');
-        }),
-      });
-      const logger = makeLogger();
-      const gateway = new AiGatewayService(provider, logger);
-
-      await expect(gateway.generate({ ...request, model: 'gpt-5.6-luna-mini' })).rejects.toThrow(
-        /AI provider "test-provider" request failed: network reset/,
-      );
-
-      expect(logger.event).toHaveBeenCalledTimes(1);
-      expect(logger.event).toHaveBeenCalledWith(
-        'error',
-        'AI request failed',
-        'AiGatewayService',
-        expect.objectContaining({
-          provider: 'test-provider',
-          model: 'gpt-5.6-luna-mini',
-          latencyMs: expect.any(Number),
-          errorType: 'Error',
-        }),
-      );
-    });
-
-    it('never logs message content, prompts, or the raw result/error payload', async () => {
-      const provider = makeProvider({
-        generate: vi.fn(async () => ({
-          content: 'super secret customer detail',
-          model: 'gpt-5.6-luna',
-          provider: 'openai',
-        })),
-      });
-      const logger = makeLogger();
-      const gateway = new AiGatewayService(provider, logger);
-
-      await gateway.generate({ messages: [{ role: 'user', content: 'my card number is 4111...' }] });
-
-      const [, , , meta] = (logger.event as ReturnType<typeof vi.fn>).mock.calls[0];
-      const logged = JSON.stringify(meta);
-      expect(logged).not.toContain('super secret customer detail');
-      expect(logged).not.toContain('my card number');
-    });
-
-    it('logs tool names offered and requested, never arguments (doc19 Phase 12 step 6)', async () => {
-      const provider = makeProvider({
-        generate: vi.fn(async () => ({
-          content: '',
-          toolCalls: [{ id: 'call_1', name: 'get_customer_activity_history', arguments: '{"secret":"shh"}' }],
-          model: 'test-model',
-          provider: 'test-provider',
-        })),
-      });
-      const logger = makeLogger();
-      const gateway = new AiGatewayService(provider, logger);
-
-      await gateway.generate({
-        ...request,
-        tools: [{ name: 'get_customer_activity_history', description: 'x', parameters: {} }],
-      });
-
-      expect(logger.event).toHaveBeenCalledWith(
-        'log',
-        'AI request succeeded',
-        'AiGatewayService',
-        expect.objectContaining({
-          toolsOffered: ['get_customer_activity_history'],
-          toolCallsRequested: ['get_customer_activity_history'],
-        }),
-      );
-      const [, , , meta] = (logger.event as ReturnType<typeof vi.fn>).mock.calls[0];
-      expect(JSON.stringify(meta)).not.toContain('shh');
-    });
-
-    it('propagates workspace/user/correlation context from RequestContext into the real logger output', async () => {
-      const provider = makeProvider();
-      const logger = new StructuredLoggerService();
-      const gateway = new AiGatewayService(provider, logger);
-      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
-
-      await RequestContext.run({ correlationId: 'corr-1', userId: 'user-1', workspaceId: 'ws-1' }, () =>
-        gateway.generate(request),
-      );
-
-      const logged = logSpy.mock.calls.map((call) => JSON.parse(call[0] as string));
-      const successLine = logged.find((line) => line.message === 'AI request succeeded');
-      expect(successLine).toMatchObject({ correlationId: 'corr-1', userId: 'user-1', workspaceId: 'ws-1' });
-
-      logSpy.mockRestore();
-    });
+  it('logs a failure with the failure kind, never the key', async () => {
+    const { gateway, logger } = setup({ provider: { generate: vi.fn(async () => Promise.reject(new AiProviderFailure('invalid_key'))) } });
+    await gateway.generate(REQUEST).catch(() => undefined);
+    expect(logger.event).toHaveBeenCalledWith('error', 'AI request failed', 'AiGatewayService', expect.objectContaining({ workspaceId: 'ws_1', failureKind: 'invalid_key' }));
+    expect(JSON.stringify((logger.event as ReturnType<typeof vi.fn>).mock.calls)).not.toContain(RESOLVED.apiKey);
   });
 });

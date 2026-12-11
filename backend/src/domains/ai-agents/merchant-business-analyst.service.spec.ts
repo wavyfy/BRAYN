@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { MerchantBusinessAnalystService } from './merchant-business-analyst.service';
+import type { WorkspaceAiCredentialService } from '../ai/workspace-ai-credential.service';
+import type { WorkspaceAiUsageService } from '../ai/workspace-ai-usage.service';
 import { AiGatewayService } from '../ai/ai-gateway.service';
 import { CustomerIntelligenceService, type CustomerRecord } from '../customer-intelligence/customer-intelligence.service';
 import { CustomerHealthService, type CustomerHealthState } from '../intelligence-engines/customer-health.service';
@@ -293,9 +295,16 @@ describe('MerchantBusinessAnalystService — basic questions (no customerId)', (
         provider: 'openai',
         usage: { inputTokens: 12, outputTokens: 8, totalTokens: 20 },
       })),
+      verify: vi.fn(),
     };
     const logger = new StructuredLoggerService();
-    const gateway = new AiGatewayService(provider, logger);
+    const credentials = {
+      resolveForUse: vi.fn(async () => ({ apiKey: 'sk-x', model: 'gpt-5.6-luna', id: 'cred_1', version: 1 })),
+      recordSuccess: vi.fn(),
+      recordFailure: vi.fn(),
+    } as unknown as WorkspaceAiCredentialService;
+    const usage = { acquire: vi.fn(async () => () => undefined), recordTokens: vi.fn() } as unknown as WorkspaceAiUsageService;
+    const gateway = new AiGatewayService(provider, logger, credentials, usage);
     const deps = makeDeps({ gateway, logger });
     const service = makeService(deps);
     const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});

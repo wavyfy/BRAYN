@@ -16,8 +16,9 @@ describe('loadConfiguration', () => {
     expect(config.NODE_ENV).toBe('test');
     expect(config.PORT).toBe(3001);
     expect(config.DATABASE_URL).toBeUndefined();
-    expect(config.OPENAI_API_KEY).toBeUndefined();
     expect(config.AI_MODEL).toBe('gpt-5.6-luna');
+    expect(config.AI_WORKSPACE_DAILY_REQUEST_LIMIT).toBe(500);
+    expect(config.AI_WORKSPACE_MAX_CONCURRENCY).toBe(3);
   });
 
   it('Shopify credential keep-alive is off by default; only the exact value "true" enables it', () => {
@@ -31,23 +32,12 @@ describe('loadConfiguration', () => {
     }
   });
 
-  it('rejects an empty OPENAI_API_KEY rather than treating it as unset', () => {
-    process.env = { ...originalEnv, NODE_ENV: 'test', OPENAI_API_KEY: '' } as NodeJS.ProcessEnv;
+  it('BYOK: a leftover deployment OPENAI_API_KEY is ignored, never exposed as configuration', () => {
+    process.env = { ...originalEnv, NODE_ENV: 'test', OPENAI_API_KEY: 'sk-test-placeholder', AI_MODEL: 'gpt-5.6-luna-mini' } as NodeJS.ProcessEnv;
 
-    expect(() => loadConfiguration()).toThrow(/Invalid environment configuration/);
-  });
+    const config = loadConfiguration() as Record<string, unknown>;
 
-  it('accepts a configured OPENAI_API_KEY and AI_MODEL override', () => {
-    process.env = {
-      ...originalEnv,
-      NODE_ENV: 'test',
-      OPENAI_API_KEY: 'sk-test-placeholder',
-      AI_MODEL: 'gpt-5.6-luna-mini',
-    } as NodeJS.ProcessEnv;
-
-    const config = loadConfiguration();
-
-    expect(config.OPENAI_API_KEY).toBe('sk-test-placeholder');
+    expect(config.OPENAI_API_KEY).toBeUndefined();
     expect(config.AI_MODEL).toBe('gpt-5.6-luna-mini');
   });
 

@@ -78,6 +78,6 @@ export class SupportAgentService {
     ];
 
     const tools = [buildEscalationTool()];
-    return runAgentTurn(this.aiGateway, messages, tools, CAPABILITY);
+    return runAgentTurn(this.aiGateway, workspaceId, messages, tools, CAPABILITY);
   }
 }
