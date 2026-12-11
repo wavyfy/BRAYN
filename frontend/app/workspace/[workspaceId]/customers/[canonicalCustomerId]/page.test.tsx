@@ -8,6 +8,10 @@ vi.mock('@/lib/api', async () => {
   return { ...actual, apiFetch };
 });
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
+// BYOK status is read outside the positional apiFetch queue; default to a working workspace key.
+const { loadAiProviderStatus } = vi.hoisted(() => ({ loadAiProviderStatus: vi.fn() }));
+vi.mock('@/lib/ai-provider-status', () => ({ loadAiProviderStatus }));
+const ACTIVE_AI = { configured: true, provider: 'openai', model: 'gpt-test', status: 'active', lastErrorCode: null, lastErrorAt: null, validatedAt: null, updatedAt: null, supportedModels: ['gpt-test'] };
 
 import { ApiError } from '@/lib/api';
 import CustomerDetailPage from './page';
@@ -15,6 +19,7 @@ import CustomerDetailPage from './page';
 // The memory, preferences and summary sections are fetched after the positional mocks each test queues; default them to empty.
 beforeEach(() => {
   apiFetch.mockResolvedValue([]);
+  loadAiProviderStatus.mockResolvedValue(ACTIVE_AI);
 });
 
 type TestCustomer = {
@@ -523,5 +528,27 @@ describe('CustomerDetailPage — owner-only erase action (Stage 10)', () => {
     render(await renderPage(baseCustomer));
     expect(screen.queryByRole('button', { name: 'Erase customer' })).toBeNull();
     expect(screen.getByRole('heading', { level: 1, name: 'Jane Doe' })).toBeTruthy();
+  });
+});
+
+describe('CustomerDetailPage — BYOK AI gating', () => {
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it.each([
+    ['no key', { ...ACTIVE_AI, configured: false, model: null, status: 'not_configured' }, 'AI is not set up for this workspace'],
+    ['a rejected key', { ...ACTIVE_AI, status: 'invalid', lastErrorCode: 'invalid_key' }, 'AI key needs attention'],
+    ['an unreadable status', null, 'AI status could not be loaded'],
+  ])('replaces Ask BRAYN and hides summary refresh with %s', async (_label, status, title) => {
+    loadAiProviderStatus.mockResolvedValue(status);
+    render(await renderPage(baseCustomer));
+
+    expect(loadAiProviderStatus).toHaveBeenCalledWith('ws_1');
+    const askSection = screen.getByRole('heading', { name: 'Ask BRAYN' }).closest('section')!;
+    expect(within(askSection).getByText(title)).toBeTruthy();
+    expect(within(askSection).queryByRole('textbox')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^(Refresh|Generate)/ })).toBeNull();
   });
 });

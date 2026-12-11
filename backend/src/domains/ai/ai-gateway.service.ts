@@ -1,7 +1,22 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { AppError, ProviderError } from '../../common/errors/app-error';
+import {
+  AiCredentialInvalidError,
+  AiQuotaExceededError,
+  AppError,
+  ProviderError,
+} from '../../common/errors/app-error';
 import { StructuredLoggerService } from '../../common/logging/structured-logger.service';
-import { AI_PROVIDER, type AiGenerateRequest, type AiGenerateResult, type AiProvider } from './ai-provider.interface';
+import { AI_PROVIDER, AiProviderFailure, type AiFailureKind, type AiGenerateRequest, type AiGenerateResult, type AiProvider } from './ai-provider.interface';
+import { WorkspaceAiCredentialService } from './workspace-ai-credential.service';
+import { WorkspaceAiUsageService } from './workspace-ai-usage.service';
+
+/** Merchant-facing error for each provider failure class. Never includes provider text. */
+function toAppError(kind: AiFailureKind): AppError {
+  if (kind === 'invalid_key' || kind === 'permission_denied') return new AiCredentialInvalidError();
+  if (kind === 'quota_exceeded') return new AiQuotaExceededError();
+  if (kind === 'model_unavailable') return new AiCredentialInvalidError('The selected AI model is not available to this workspace\'s API key. An owner or admin can choose another model in Settings.');
+  return new ProviderError('The AI provider could not be reached. Try again in a moment.');
+}
 
 /**
  * Single application-facing entry point for AI calls (doc 12 — AI
@@ -25,14 +40,26 @@ export class AiGatewayService {
   constructor(
     @Inject(AI_PROVIDER) private readonly provider: AiProvider,
     private readonly logger: StructuredLoggerService,
+    private readonly credentials: WorkspaceAiCredentialService,
+    private readonly usage: WorkspaceAiUsageService,
   ) {}
 
+  /**
+   * BYOK: every call runs on the calling workspace's own credential — never a platform key. Missing, invalid and
+   * over-limit states fail before any provider call. The credential version used is the one recorded against a
+   * failure, so a key replaced mid-request is never marked invalid by the old key's failure.
+   */
   async generate(request: AiGenerateRequest): Promise<AiGenerateResult> {
+    const credential = await this.credentials.resolveForUse(request.workspaceId);
+    const release = await this.usage.acquire(request.workspaceId);
     const startedAt = Date.now();
     try {
-      const result = await this.provider.generate(request);
+      const result = await this.provider.generate(request, { apiKey: credential.apiKey, model: credential.model });
       const latencyMs = Date.now() - startedAt;
+      if (result.usage) await this.usage.recordTokens(request.workspaceId, result.usage.inputTokens, result.usage.outputTokens);
+      await this.credentials.recordSuccess(credential);
       this.logger.event('log', 'AI request succeeded', 'AiGatewayService', {
+        workspaceId: request.workspaceId,
         provider: result.provider,
         model: result.model,
         capability: request.capability,
@@ -48,19 +75,26 @@ export class AiGatewayService {
     } catch (error) {
       const latencyMs = Date.now() - startedAt;
       this.logger.event('error', 'AI request failed', 'AiGatewayService', {
+        workspaceId: request.workspaceId,
         provider: this.provider.name,
-        model: request.model,
+        model: credential.model,
         capability: request.capability,
         latencyMs,
         errorType: error instanceof Error ? error.constructor.name : typeof error,
+        failureKind: error instanceof AiProviderFailure ? error.kind : undefined,
       });
 
+      if (error instanceof AiProviderFailure) {
+        await this.credentials.recordFailure(credential, error.kind);
+        throw toAppError(error.kind);
+      }
       if (error instanceof AppError) {
         throw error;
       }
-      throw new ProviderError(
-        `AI provider "${this.provider.name}" request failed: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      // Generic message: a raw error could carry provider text or request detail.
+      throw new ProviderError('The AI request failed. Try again in a moment.');
+    } finally {
+      release();
     }
   }
 }
