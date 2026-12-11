@@ -37,25 +37,28 @@ export default async function AnalystPage({
   }
   // BYOK: no workspace key, no AI — the form is replaced by setup guidance rather than failing on submit.
   const aiStatus = await aiStatusPromise;
+  // Owners and admins get the key form inline when AI is off; the backend enforces the role regardless.
+  const memberships = await apiFetch('/api/v1/users/me/workspaces').catch((error: unknown): null => {
+    if (error instanceof ApiError) return null;
+    throw error;
+  });
+  const role = Array.isArray(memberships) ? (memberships as Array<{ id: string; role: string }>).find((m) => m.id === workspaceId)?.role : undefined;
+  const canManageAi = role === 'owner' || role === 'admin';
   const counts: KnowledgeCounts | null = entries
     ? { knowledge: entries.filter((e) => e.type === 'knowledge').length, policies: entries.filter((e) => e.type === 'policy').length }
     : null;
 
   return (
     <main>
-      <PageHeader
-        title="Ask BRAYN"
-       
-        description="Merchant Business Analyst — ask questions answered from your Knowledge & Policies."
-      />
+      <PageHeader title="Ask BRAYN" description="Merchant Business Analyst — ask questions answered from your Knowledge & Policies." />
       <PageBody>
         <div className="mx-auto max-w-3xl">
           {isAiAvailable(aiStatus) ? (
             <WorkspaceAnalystForm workspaceId={workspaceId} suggestions={entries ? suggestionsFrom(entries) : undefined} counts={counts} />
           ) : (
-            <AiUnavailableNotice workspaceId={workspaceId} status={aiStatus} />
+            <AiUnavailableNotice workspaceId={workspaceId} status={aiStatus} canManage={canManageAi} />
           )}
-          <p className="mt-6 text-xs text-muted-foreground">
+          <p className="mt-4 text-center text-xs text-muted-foreground">
             Answers draw on your{' '}
             <Link
               href={`/workspace/${workspaceId}/knowledge`}

@@ -47,4 +47,17 @@ describe('AnalystPage — BYOK gating', () => {
     expect(screen.getByRole('textbox')).toBeTruthy();
     expect(screen.queryByText('AI is not set up for this workspace')).toBeNull();
   });
+
+  it('lets an owner enter the OpenAI key right on the page when AI is off, but only links for other roles', async () => {
+    loadAiProviderStatus.mockResolvedValue(status('not_configured'));
+    apiFetch.mockImplementation(async (path: string) => (path === '/api/v1/users/me/workspaces' ? [{ id: 'ws_1', role: 'owner' }] : []));
+    render(await open());
+    expect(screen.getByLabelText(/api key/i)).toBeTruthy();
+    cleanup();
+
+    apiFetch.mockImplementation(async (path: string) => (path === '/api/v1/users/me/workspaces' ? [{ id: 'ws_1', role: 'support' }] : []));
+    render(await open());
+    expect(screen.queryByLabelText(/api key/i)).toBeNull();
+    expect(screen.getByRole('link', { name: 'Open AI provider settings' })).toBeTruthy();
+  });
 });

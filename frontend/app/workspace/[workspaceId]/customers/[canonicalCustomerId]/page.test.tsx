@@ -399,7 +399,7 @@ describe('CustomerDetailPage — Customer memory (Slice 4.1)', () => {
 
     expect(screen.getByText('Memory could not be loaded: Memory unavailable.')).toBeTruthy();
     expect(screen.getAllByRole('button', { name: 'Try again' }).length).toBeGreaterThan(0);
-    expect(screen.getByText('Activity')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Activity' })).toBeTruthy();
   });
 });
 
@@ -486,7 +486,7 @@ describe('CustomerDetailPage — Customer summary (Slice 4.5)', () => {
   it('keeps the rest of the page and shows an inline error when the summary fails to load', async () => {
     render(await queueSummary(renderPage(baseCustomer), new ApiError(500, 'INTERNAL', 'Summary unavailable.')));
     expect(screen.getByText('Summary could not be loaded: Summary unavailable.')).toBeTruthy();
-    expect(screen.getByText('Activity')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Activity' })).toBeTruthy();
   });
 });
 
@@ -528,6 +528,25 @@ describe('CustomerDetailPage — owner-only erase action (Stage 10)', () => {
     render(await renderPage(baseCustomer));
     expect(screen.queryByRole('button', { name: 'Erase customer' })).toBeNull();
     expect(screen.getByRole('heading', { level: 1, name: 'Jane Doe' })).toBeTruthy();
+  });
+});
+
+describe('CustomerDetailPage — layout', () => {
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it('puts Ask BRAYN first in the main column and the long Activity list in the side rail', async () => {
+    render(await renderPage(baseCustomer));
+    const ask = document.getElementById('ask-brayn')!;
+    const side = screen.getByRole('complementary', { name: 'Customer context' });
+    expect(ask).toBeTruthy();
+    expect(side.contains(ask)).toBe(false);
+    expect(side.contains(document.getElementById('activity'))).toBe(true);
+    expect(side.contains(document.getElementById('opportunities'))).toBe(false);
+    // The section index links to each block.
+    expect(screen.getByRole('navigation', { name: 'On this page' }).querySelectorAll('a').length).toBe(6);
   });
 });
 

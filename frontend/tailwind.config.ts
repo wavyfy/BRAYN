@@ -34,13 +34,15 @@ const config: Config = {
         'ink-muted': token('ink-muted'),
       },
       /* Two elevation levels: panels sit just above the canvas; the canvas and popovers float. Per theme, in globals.css. */
+      /* Vercel scale: 6px controls, 12px panels. */
+      borderRadius: { md: '6px', lg: '6px', xl: '12px', '2xl': '12px' },
       boxShadow: {
         panel: 'var(--shadow-panel)',
         raised: 'var(--shadow-raised)',
       },
       fontFamily: {
         sans: ['var(--font-inter)', 'ui-sans-serif', 'system-ui', 'sans-serif'],
-        display: ['var(--font-display)', 'Georgia', 'Cambria', 'serif'],
+        display: ['var(--font-inter)', 'ui-sans-serif', 'system-ui', 'sans-serif'],
       },
     },
   },

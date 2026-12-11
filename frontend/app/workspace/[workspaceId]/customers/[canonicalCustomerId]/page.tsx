@@ -71,10 +71,10 @@ function When({ value }: { value: string | null }) {
 
 /**
  * Doc19 Phase 8 / doc11 Customer Intelligence View — a customer intelligence
- * workspace. Identity + key metrics lead; the main column holds what BRAYN
- * found and what to do (revenue opportunities, then Ask BRAYN); the right
- * rail holds the context behind it (Risk & Engagement State, then the
- * customer's activity journey).
+ * workspace. Identity + key metrics lead; the main column holds Ask BRAYN
+ * first, then what BRAYN found and what to do (opportunities, summary); the
+ * side rail holds the long reference blocks (risk, the scrolling activity and
+ * website-behaviour journey, memory, preferences).
  */
 export default async function CustomerDetailPage({
   params,
@@ -118,7 +118,9 @@ export default async function CustomerDetailPage({
   ]);
   // BYOK: AI actions (Ask BRAYN, summary refresh) are offered only while the workspace has a working key.
   const aiAvailable = isAiAvailable(aiStatus);
-  const isOwner = membershipsResult.ok && membershipsResult.data.find((membership) => membership.id === workspaceId)?.role === 'owner';
+  const role = membershipsResult.ok ? membershipsResult.data.find((membership) => membership.id === workspaceId)?.role : undefined;
+  const isOwner = role === 'owner';
+  const canManageAi = role === 'owner' || role === 'admin';
 
   const opportunities = opportunitiesResult.ok ? opportunitiesResult.data : [];
   const recommendations = recommendationsResult.ok ? recommendationsResult.data : [];
@@ -177,9 +179,56 @@ export default async function CustomerDetailPage({
         </header>
       </div>
 
-      <div className="mx-auto grid max-w-[1280px] grid-cols-1 items-start gap-6 px-6 pb-10 lg:grid-cols-[minmax(0,1fr)_360px] lg:gap-8 lg:px-8">
-        {/* Centre — what BRAYN found, what to do about it, the journey, and the analyst to ask why. */}
+      {/* Section index: one click to any block of this long page (plain anchors, no script). */}
+      <nav aria-label="On this page" className="mx-auto max-w-[1280px] px-6 pb-4 lg:px-8">
+        <ul className="flex flex-wrap gap-1.5 text-[13px]">
+          {[
+            ['ask-brayn-heading', 'Ask BRAYN'],
+            ['opportunities', 'Opportunities'],
+            ['summary', 'Summary'],
+            ['risk', 'Risk & engagement'],
+            ['activity', 'Activity'],
+            ['memory', 'Memory & preferences'],
+          ].map(([id, label]) => (
+            <li key={id}>
+              <a
+                href={`#${id}`}
+                className="inline-flex min-h-8 items-center rounded-full border border-border bg-surface px-3 font-medium text-muted-foreground transition-colors hover:border-accent/40 hover:bg-accent-soft hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus max-md:min-h-11"
+              >
+                {label}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </nav>
+
+      <div className="mx-auto grid max-w-[1280px] grid-cols-1 items-start gap-6 px-6 pb-10 lg:grid-cols-[minmax(0,1fr)_380px] lg:gap-8 lg:px-8">
+        {/* Main column — ask first, then what BRAYN found and what to do about it. */}
         <div className="min-w-0 space-y-8">
+          <section aria-labelledby="ask-brayn-heading" id="ask-brayn" className="scroll-mt-4">
+            {aiAvailable ? (
+              <div className="rounded-2xl ring-2 ring-ink/25 shadow-raised">
+                <AskBraynCard
+                  workspaceId={workspaceId}
+                  canonicalCustomerId={canonicalCustomerId}
+                  context={{
+                    customerName: name,
+                    healthCalculated: health !== null,
+                    openOpportunities: opportunitiesResult.ok ? opportunities.length : null,
+                    activeRecommendations: recommendationsResult.ok ? recommendations.length : null,
+                  }}
+                />
+              </div>
+            ) : (
+              <>
+                <h2 id="ask-brayn-heading" className="mb-2 text-sm font-semibold text-foreground">
+                  Ask BRAYN
+                </h2>
+                <AiUnavailableNotice workspaceId={workspaceId} status={aiStatus} compact={!canManageAi} canManage={canManageAi} />
+              </>
+            )}
+          </section>
+
           <NextBestAction opportunities={opportunities} recommendations={recommendations} />
 
           <section id="opportunities" className="scroll-mt-4">
@@ -210,39 +259,7 @@ export default async function CustomerDetailPage({
             </div>
           </section>
 
-          <section>
-            <SectionHeader title="Activity" count={activity.length > 0 ? activity.length : undefined} />
-            <div className="mt-3">
-              <ActivityTimeline activity={activity} />
-            </div>
-          </section>
-
-          <section aria-labelledby="ask-brayn-heading">
-            {aiAvailable ? (
-              <AskBraynCard
-                workspaceId={workspaceId}
-                canonicalCustomerId={canonicalCustomerId}
-                context={{
-                  customerName: name,
-                  healthCalculated: health !== null,
-                  openOpportunities: opportunitiesResult.ok ? opportunities.length : null,
-                  activeRecommendations: recommendationsResult.ok ? recommendations.length : null,
-                }}
-              />
-            ) : (
-              <>
-                <h2 id="ask-brayn-heading" className="mb-2 text-sm font-semibold text-foreground">
-                  Ask BRAYN
-                </h2>
-                <AiUnavailableNotice workspaceId={workspaceId} status={aiStatus} compact />
-              </>
-            )}
-          </section>
-        </div>
-
-        {/* Context rail — the customer's current state: summary, risk, memory, preferences. */}
-        <aside aria-label="Customer context" className="min-w-0 space-y-6 lg:sticky lg:top-4">
-          <section>
+          <section id="summary" className="scroll-mt-4">
             <SectionHeader
               title="Summary"
               action={aiAvailable ? <RefreshSummaryButton workspaceId={workspaceId} canonicalCustomerId={canonicalCustomerId} hasSummary={summaryResult.ok && Boolean(summaryResult.data.summary)} /> : undefined}
@@ -257,15 +274,25 @@ export default async function CustomerDetailPage({
               )}
             </div>
           </section>
+        </div>
 
-          <section>
+        {/* Side rail — the long, reference-style blocks: risk, the activity and website-behaviour journey (scrolls inside its card), memory, preferences. */}
+        <aside aria-label="Customer context" className="min-w-0 space-y-6">
+          <section id="risk" className="scroll-mt-4">
             <SectionHeader title="Risk & engagement" action={<RecalculateHealthButton workspaceId={workspaceId} canonicalCustomerId={canonicalCustomerId} />} />
-            <div className="mt-3 rounded-xl border border-border bg-surface shadow-panel p-4">
+            <div className="mt-3 rounded-xl border border-border bg-surface p-4 shadow-panel">
               <RiskEngagement health={health} history={historyResult.ok ? historyResult.data : []} />
             </div>
           </section>
 
-          <section>
+          <section id="activity" className="scroll-mt-4">
+            <SectionHeader title="Activity" count={activity.length > 0 ? activity.length : undefined} />
+            <div className="mt-3 max-h-[32rem] overflow-y-auto rounded-xl border border-border bg-surface p-4 shadow-panel [scrollbar-gutter:stable]" tabIndex={0} role="region" aria-label="Activity timeline">
+              <ActivityTimeline activity={activity} />
+            </div>
+          </section>
+
+          <section id="memory" className="scroll-mt-4">
             <SectionHeader title="Memory" count={memoryResult.ok && memoryResult.data.length > 0 ? memoryResult.data.length : undefined} />
             <div className="mt-3">
               {memoryResult.ok ? (
