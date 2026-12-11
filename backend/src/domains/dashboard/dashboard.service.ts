@@ -47,4 +47,35 @@ export class DashboardService {
       })),
     };
   }
+
+  /**
+   * Read-only workspace analytics for Ask BRAYN and the `/dashboard/analytics` route: aggregate counts
+   * only — no customer identities, contact details or per-customer rows, so every workspace role may
+   * read it (doc28 Dashboard: Read for all Phase 1 roles).
+   *
+   * Currency correctness: order totals and opportunity estimates are stored WITHOUT a currency (see
+   * `commerce_orders.total_price`), so a sum across orders may mix currencies. No monetary total is
+   * returned here; `currency.recorded: false` states why, instead of a misleading number.
+   */
+  async getWorkspaceAnalytics(workspaceId: string) {
+    const [commerce, openOpportunities, activeRecommendationsCount, integrations] = await Promise.all([
+      this.customerIntelligenceService.getWorkspaceSummary(workspaceId),
+      this.revenueOpportunityService.countOpenByWorkspace(workspaceId),
+      this.recommendationService.countActiveByWorkspace(workspaceId),
+      this.integrationService.listByWorkspace(workspaceId),
+    ]);
+
+    return {
+      customersCount: commerce.customersCount,
+      ordersCount: commerce.ordersCount,
+      openOpportunities,
+      activeRecommendationsCount,
+      connectedIntegrations: integrations.filter((integration) => integration.status === 'connected').map((integration) => integration.provider),
+      currency: {
+        recorded: false as const,
+        monetaryTotals: 'withheld' as const,
+        reason: 'Order amounts are stored without a currency, so they are not summed into a workspace total.',
+      },
+    };
+  }
 }
