@@ -276,6 +276,7 @@ export class MerchantBusinessAnalystService {
 
     if (!customerId) {
       const result = await this.aiGateway.generate({
+        workspaceId,
         messages: [
           { role: 'system', content: MERCHANT_BUSINESS_ANALYST_SYSTEM_PROMPT_V2 },
           { role: 'system', content: buildMerchantKnowledgeBlock(relevantKnowledge) },
@@ -338,7 +339,7 @@ export class MerchantBusinessAnalystService {
     const messages = [...initialMessages];
     const requestTools = tools.length > 0 ? tools : undefined;
 
-    let result = await this.aiGateway.generate({ messages, capability: CAPABILITY, tools: requestTools });
+    let result = await this.aiGateway.generate({ workspaceId, messages, capability: CAPABILITY, tools: requestTools });
 
     let iterations = 0;
     while (result.toolCalls && result.toolCalls.length > 0 && iterations < MAX_TOOL_ITERATIONS) {
@@ -350,7 +351,7 @@ export class MerchantBusinessAnalystService {
         messages.push({ role: 'tool', content: output, toolCallId: call.id });
       }
 
-      result = await this.aiGateway.generate({ messages, capability: CAPABILITY, tools: requestTools });
+      result = await this.aiGateway.generate({ workspaceId, messages, capability: CAPABILITY, tools: requestTools });
     }
 
     return result.content || 'Unable to complete the request after multiple tool attempts.';

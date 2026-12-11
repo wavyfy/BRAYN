@@ -6,6 +6,8 @@ import { AiGatewayService } from './ai-gateway.service';
 import { AI_PROVIDER } from './ai-provider.interface';
 import { OpenAiAdapter } from './providers/openai/openai.adapter';
 import { LoggingModule } from '../../common/logging/logging.module';
+import { DatabaseModule } from '../../database/database.module';
+import { ErasureLedgerCoreModule } from '../erasure-ledger/erasure-ledger-core.module';
 
 describe('AiModule', () => {
   async function compile() {
@@ -13,6 +15,9 @@ describe('AiModule', () => {
       imports: [
         ConfigModule.forRoot({ isGlobal: true, load: [() => ({ AI_MODEL: 'gpt-5.6-luna' })] }),
         LoggingModule,
+        DatabaseModule,
+        // Global in AppModule: BYOK key retirement is recorded in the erasure ledger and AI waits for the restore gate.
+        ErasureLedgerCoreModule,
         AiModule,
       ],
     }).compile();

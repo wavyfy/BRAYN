@@ -15,6 +15,12 @@ import type { HashedTombstone } from '../commerce/erased-identifier.service';
  *   credentials cleared. Replay clears them again in a restored copy.
  * - `membership_revocation`: a member was removed or their role changed. The user id is stored only as a keyed hash.
  *   Replay removes the membership, or sets `toRole` only where the restored role is still `fromRole`.
+ * - `ai_credential_revocation`: a workspace's own AI provider key (BYOK) was retired: `revoked` (deleted) or
+ *   `replaced` (overwritten by a new key, same row id, version + 1). `version` is the retired row's version. Replay
+ *   deletes the restored row only when it is that same row (id) of that workspace at that version or older, so a
+ *   newer key saved after the retirement is never touched. Unlike the other revocations it is fail-closed and is
+ *   replayed unless a `revocation_aborted` record says it rolled back (ErasureLedgerService.runRetirement).
+ * - `revocation_aborted`: the operation of intent `forEventId` is known not to have committed. Replay skips that intent.
  *
  * Erasure kinds are replayed whenever unapplied (the request was legitimate and must happen). Revocation kinds are
  * replayed only when the ledger also holds a confirmation that they committed: a revocation that failed (and was
@@ -39,10 +45,16 @@ export type ErasureLedgerBody =
       /** null for a removal; the role before the change for `role_changed`. */
       fromRole: string | null;
       toRole: string | null;
-    };
+    }
+  | { kind: 'ai_credential_revocation'; workspaceId: string; credentialId: string; version: number; action: 'revoked' | 'replaced' }
+  | { kind: 'revocation_aborted'; workspaceId: string; forEventId: string };
 
 export const ERASURE_KINDS: readonly ErasureLedgerKind[] = ['person_erasure', 'shop_redact', 'customers_redact', 'tombstones'];
-export const REVOCATION_KINDS: readonly ErasureLedgerKind[] = ['integration_revocation', 'membership_revocation'];
+export const REVOCATION_KINDS: readonly ErasureLedgerKind[] = [
+  'integration_revocation',
+  'membership_revocation',
+  'ai_credential_revocation',
+];
 
 export type ErasureLedgerKind = ErasureLedgerBody['kind'];
 
@@ -125,6 +137,14 @@ export function validateEntry(entry: ErasureLedgerEntry): void {
       if (body.action === 'removed' ? body.fromRole !== null || body.toRole !== null : !ROLE.test(body.fromRole ?? '') || !ROLE.test(body.toRole ?? '')) {
         fail('role');
       }
+      break;
+    case 'ai_credential_revocation':
+      if (!UUID.test(body.credentialId)) fail('credentialId');
+      if (!Number.isSafeInteger(body.version) || body.version < 1) fail('version');
+      if (body.action !== 'revoked' && body.action !== 'replaced') fail('action');
+      break;
+    case 'revocation_aborted':
+      if (!EVENT_ID.test(body.forEventId)) fail('forEventId');
       break;
     default:
       fail('kind');

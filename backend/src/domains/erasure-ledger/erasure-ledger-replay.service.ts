@@ -7,6 +7,7 @@ import { DatabaseService } from '../../database/database.service';
 import { lockWithin } from '../../database/lock-wait';
 import { WORKSPACE_LOCK_WAIT_MS } from '../workspace/workspace-membership.service';
 import { integrations } from '../../database/schema/integrations';
+import { workspaceAiCredentials } from '../../database/schema/workspace-ai-credentials';
 import { workspaceMemberships } from '../../database/schema/workspace-memberships';
 import { workspaces } from '../../database/schema/workspaces';
 import type { WorkspaceRole } from '../workspace/dto/add-member.schema';
@@ -25,6 +26,9 @@ export type ReplayResult =
   | 'workspace_absent'
   | 'tombstones_restored'
   | 'unconfirmed_not_replayed'
+  | 'aborted_not_replayed'
+  | 'abort_recorded'
+  | 'already_decided'
   | 'kept_last_owner'
   | 'planned';
 
@@ -54,7 +58,12 @@ export interface ReplayReport {
  * against the independent checkpoint, or markers here that the ledger lacks).
  *
  * Erasures are replayed whenever unapplied. Revocations only when the ledger confirms they committed; an unconfirmed
- * one is recorded `unconfirmed_not_replayed` (it failed, or crashed before it could be confirmed — logged).
+ * one is recorded `unconfirmed_not_replayed` (it failed, or crashed before it could be confirmed — logged). AI key
+ * retirements are the exception: replayed unless a `revocation_aborted` record says they rolled back, so a retirement
+ * that committed but was never confirmed is not lost across a restore. A skipped intent is never confirmed here, so a
+ * later restore cannot turn it into a confirmed one. An AI key retirement is only replayed once RETIREMENT_SETTLE_MS
+ * old (unless confirmed), and claims its marker before deleting: if the origin or a settlement decided it meanwhile,
+ * replay leaves the key alone (`already_decided`).
  */
 @Injectable()
 export class ErasureLedgerReplayService {
@@ -87,7 +96,12 @@ export class ErasureLedgerReplayService {
         continue;
       }
       try {
-        const result = await this.applyOne(entry, status.confirmations.has(entry.eventId), options.acceptUnverified?.includes(entry.eventId) ?? false);
+        const result = await this.applyOne(
+          entry,
+          status.confirmations.has(entry.eventId),
+          status.aborted.has(entry.eventId),
+          options.acceptUnverified?.includes(entry.eventId) ?? false,
+        );
         report.outcomes.push({ eventId: entry.eventId, seq: entry.seq, kind: entry.body.kind, result });
         if (CONFIRMED_BY_REPLAY.includes(result)) await this.ledger.confirm(entry.eventId);
       } catch (error) {
@@ -105,7 +119,7 @@ export class ErasureLedgerReplayService {
   }
 
   /** Applies one entry with its marker, in one transaction. */
-  async applyOne(entry: StoredErasureLedgerEntry, confirmed: boolean, acceptUnverified = false): Promise<ReplayResult> {
+  async applyOne(entry: StoredErasureLedgerEntry, confirmed: boolean, aborted = false, acceptUnverified = false): Promise<ReplayResult> {
     const body = entry.body;
     const mark = (note: string | null) => this.database.transaction((tx) => this.ledger.markApplied(tx, entry, 'replay', note));
     const markIn = (tx: NodePgDatabase) => this.ledger.markApplied(tx, entry, 'replay');
@@ -116,7 +130,15 @@ export class ErasureLedgerReplayService {
       await mark('workspace_absent');
       return 'workspace_absent';
     }
-    if (REVOCATION_KINDS.includes(body.kind) && !confirmed) {
+    if (body.kind === 'revocation_aborted') {
+      await mark('abort_record');
+      return 'abort_recorded';
+    }
+    if (body.kind === 'ai_credential_revocation' && aborted) {
+      await mark('aborted_not_replayed');
+      return 'aborted_not_replayed';
+    }
+    if (REVOCATION_KINDS.includes(body.kind) && body.kind !== 'ai_credential_revocation' && !confirmed) {
       this.logger.event('warn', 'Unconfirmed revocation not replayed (it may never have committed)', 'ErasureLedgerReplay', {
         eventId: entry.eventId,
         kind: body.kind,
@@ -285,6 +307,35 @@ export class ErasureLedgerReplayService {
           await markIn(tx);
           return 'revoked' as const;
         });
+
+      case 'ai_credential_revocation':
+        return this.database.transaction(async (tx) => {
+          const [row] = await tx
+            .select({ workspaceId: workspaceAiCredentials.workspaceId, version: workspaceAiCredentials.version })
+            .from(workspaceAiCredentials)
+            .where(eq(workspaceAiCredentials.id, body.credentialId))
+            .for('update');
+          if (!row) {
+            await this.ledger.markApplied(tx, entry, 'replay', 'subject_absent');
+            return 'subject_absent' as const;
+          }
+          this.assertSameWorkspace(row.workspaceId, body.workspaceId, entry);
+          // A newer key (saved after this retirement, so with a higher version on the same row) is never touched. A key
+          // re-added after a revoke has a new row id and is never matched at all.
+          if (body.action === 'replaced' && row.version > body.version) {
+            await this.ledger.markApplied(tx, entry, 'replay', 'newer_credential_kept');
+            return 'subject_absent' as const;
+          }
+          // Claim the outcome first (row lock already held, same order as the live change): if the change itself or its
+          // settlement decided it in this database meanwhile, the key is not ours to delete.
+          if (!(await this.ledger.claimMarker(tx, entry, 'replay'))) return 'already_decided' as const;
+          // The restored row holds a retired key: delete it (not mark it invalid), so no retired ciphertext survives
+          // and a model change cannot re-validate it. The owner adds a key again.
+          await tx
+            .delete(workspaceAiCredentials)
+            .where(and(eq(workspaceAiCredentials.id, body.credentialId), eq(workspaceAiCredentials.workspaceId, body.workspaceId)));
+          return 'revoked' as const;
+        });
     }
   }
 
@@ -299,7 +350,7 @@ export class ErasureLedgerReplayService {
   /** A ledger entry may only ever act on its own workspace's rows. */
   private assertSameWorkspace(owner: string, expected: string, entry: StoredErasureLedgerEntry): void {
     if (owner !== expected) {
-      throw new Error(`Ledger entry ${entry.eventId} names a connection of another workspace; refusing to replay it.`);
+      throw new Error(`Ledger entry ${entry.eventId} names a subject of another workspace; refusing to replay it.`);
     }
   }
 }
