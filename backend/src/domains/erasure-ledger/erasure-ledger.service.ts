@@ -206,8 +206,10 @@ export class ErasureLedgerService implements OnModuleDestroy {
       this.checkpoint ? this.checkpoint.latest() : Promise.resolve(null),
     ]);
     const chain = verifyChain(entries, checkpoint ?? undefined);
-    const markers = await this.database.client.select({ eventId: erasureLedgerApplied.eventId }).from(erasureLedgerApplied);
+    const markers = await this.database.client.select({ eventId: erasureLedgerApplied.eventId, note: erasureLedgerApplied.note }).from(erasureLedgerApplied);
     const marked = new Set(markers.map((row) => row.eventId));
+    // A marker with a note had no effect here (skipped, subject absent): never confirmed, or a restore would apply it.
+    const inEffect = new Set(markers.filter((row) => row.note === null).map((row) => row.eventId));
     const inLedger = new Set(entries.map((entry) => entry.eventId));
     const markersMissingFromLedger = [...marked].filter((eventId) => !inLedger.has(eventId));
     const cutoff = (options.now ?? new Date()).getTime() - options.graceMs;
@@ -224,7 +226,7 @@ export class ErasureLedgerService implements OnModuleDestroy {
       restoreDetected,
       unapplied: missing.filter((entry) => confirmations.has(entry.eventId) || Date.parse(entry.recordedAt) <= cutoff),
       pending: missing.filter((entry) => !confirmations.has(entry.eventId) && Date.parse(entry.recordedAt) > cutoff),
-      unconfirmedApplied: entries.filter((entry) => marked.has(entry.eventId) && !confirmations.has(entry.eventId)).map((entry) => entry.eventId),
+      unconfirmedApplied: entries.filter((entry) => inEffect.has(entry.eventId) && !confirmations.has(entry.eventId)).map((entry) => entry.eventId),
       confirmations,
     };
   }

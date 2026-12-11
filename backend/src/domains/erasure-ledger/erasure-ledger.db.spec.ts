@@ -75,6 +75,8 @@ describe('Erasure ledger: live paths, recovery and restore gate (real DB)', { ti
 
   const a: string = randomUUID();
   const b: string = randomUUID();
+  /** A workspace this database never has; only its markers exist (cleaned up with the others). */
+  const absentWorkspace: string = randomUUID();
   const integrationOf: Record<string, string> = {};
   const shopIdOf: Record<string, string> = {};
   const userIds: string[] = [];
@@ -179,7 +181,7 @@ describe('Erasure ledger: live paths, recovery and restore gate (real DB)', { ti
     }
     vi.restoreAllMocks();
     if (db?.isConfigured()) {
-      const ids = [a, b];
+      const ids = [a, b, absentWorkspace];
       await db.client.delete(erasureLedgerApplied).where(inArray(erasureLedgerApplied.workspaceId, ids));
       await db.client.delete(erasedCustomerIdentifiers).where(inArray(erasedCustomerIdentifiers.workspaceId, ids));
       await db.client.delete(customerErasures).where(inArray(customerErasures.workspaceId, ids));
@@ -496,6 +498,42 @@ describe('Erasure ledger: live paths, recovery and restore gate (real DB)', { ti
     } finally {
       await client.end();
     }
+  });
+
+  it('skipped entries are never confirmed (by replay or by the gate), so a later restore cannot replay them as completed', async () => {
+    const connection = async () =>
+      (await db.client.select({ status: integrations.status, credentials: integrations.credentials }).from(integrations).where(eq(integrations.id, integrationOf[a]!)))[0];
+    const before = await connection();
+    expect(before?.status).toBe('connected');
+    const confirmed = async (eventId: string) => (await ledger.status({ graceMs: 0 })).confirmations.has(eventId);
+
+    // An unconfirmed revocation (it failed, or crashed before its confirmation): replay skips it and marks it.
+    const skipped = entry({ kind: 'integration_revocation', workspaceId: a, integrationId: integrationOf[a]! });
+    await ledger.append(skipped);
+    // A revocation for a workspace this database does not have: marked `workspace_absent`, no effect here.
+    const absent = entry({ kind: 'integration_revocation', workspaceId: absentWorkspace, integrationId: randomUUID() });
+    await ledger.append(absent);
+    const report = await replay.replay({ apply: true });
+    expect(report.outcomes).toContainEqual(expect.objectContaining({ eventId: skipped.eventId, result: 'unconfirmed_not_replayed' }));
+    expect(report.outcomes).toContainEqual(expect.objectContaining({ eventId: absent.eventId, result: 'workspace_absent' }));
+    expect(await markerOf(skipped.eventId)).toMatchObject({ source: 'replay', note: 'unconfirmed_not_replayed' });
+    expect(await markerOf(absent.eventId)).toMatchObject({ source: 'replay', note: 'workspace_absent' });
+    expect(await confirmed(skipped.eventId)).toBe(false);
+    expect((await ledger.status({ graceMs: 0 })).unconfirmedApplied).not.toEqual(expect.arrayContaining([skipped.eventId]));
+    expect((await ledger.status({ graceMs: 0 })).unconfirmedApplied).not.toEqual(expect.arrayContaining([absent.eventId]));
+
+    // The gate's confirmation repair must not confirm markers that record no effect.
+    await gate.check();
+    expect(await confirmed(skipped.eventId)).toBe(false);
+    expect(await confirmed(absent.eventId)).toBe(false);
+
+    // A later restore loses the markers: still unconfirmed, so still skipped; the connection is never revoked.
+    await db.client.delete(erasureLedgerApplied).where(inArray(erasureLedgerApplied.eventId, [skipped.eventId, absent.eventId]));
+    const again = await replay.replay({ apply: true });
+    expect(again.outcomes).toContainEqual(expect.objectContaining({ eventId: skipped.eventId, result: 'unconfirmed_not_replayed' }));
+    expect(again.outcomes.find((o) => o.eventId === skipped.eventId)?.result).not.toBe('revoked');
+    expect(await connection()).toEqual(before);
+    expect(await confirmed(skipped.eventId)).toBe(false);
   });
 
   it('a ledger entry pointing at another workspace’s connection is refused, never applied (runs last: it stays unapplied)', async () => {

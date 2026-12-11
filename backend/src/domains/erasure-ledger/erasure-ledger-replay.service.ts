@@ -28,6 +28,9 @@ export type ReplayResult =
   | 'kept_last_owner'
   | 'planned';
 
+/** Only an entry replay actually put into effect is confirmed; a skipped one must stay unconfirmed. */
+const CONFIRMED_BY_REPLAY: readonly ReplayResult[] = ['erased', 'revoked', 'tombstones_restored', 'kept_last_owner'];
+
 export interface ReplayOutcome {
   eventId: string;
   seq: number;
@@ -82,7 +85,7 @@ export class ErasureLedgerReplayService {
       try {
         const result = await this.applyOne(entry, status.confirmations.has(entry.eventId));
         report.outcomes.push({ eventId: entry.eventId, seq: entry.seq, kind: entry.body.kind, result });
-        if (result !== 'workspace_absent' && result !== 'subject_absent') await this.ledger.confirm(entry.eventId);
+        if (CONFIRMED_BY_REPLAY.includes(result)) await this.ledger.confirm(entry.eventId);
       } catch (error) {
         report.failed = { eventId: entry.eventId, seq: entry.seq, error: error instanceof Error ? error.message : String(error) };
         report.remaining = todo.length - index - 1;
