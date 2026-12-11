@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
-import { askMerchantBusinessAnalyst } from '@/app/actions';
+import { askMerchantBusinessAnalyst, type AnalystSource } from '@/app/actions';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
@@ -20,7 +20,39 @@ const FALLBACK_SUGGESTIONS = [
 /** BRAYN stores no currency code, so say so if the model's own wording includes a symbol. */
 const CURRENCY_SYMBOL = /[$€£¥₹]/;
 
-type Turn = { id: number; question: string; status: 'pending' | 'done' | 'error'; answer?: string };
+type Turn = { id: number; question: string; status: 'pending' | 'done' | 'error'; answer?: string; sources?: AnalystSource[] };
+
+function sourceHref(workspaceId: string, source: AnalystSource): string {
+  if (source.kind === 'knowledge_entry') return `/workspace/${workspaceId}/knowledge/${source.entryId}`;
+  if (source.kind === 'document') return `/workspace/${workspaceId}/knowledge`;
+  return `/workspace/${workspaceId}`;
+}
+
+/** The context items the answer cited — returned by the API from retrieved rows, never parsed from free text here. */
+export function AnswerSources({ workspaceId, sources }: { workspaceId: string; sources: AnalystSource[] }) {
+  if (sources.length === 0) return null;
+  return (
+    <div className="mt-4">
+      <p className="text-[11px] font-medium uppercase tracking-[0.08em] text-muted-foreground">Sources</p>
+      <ul className="mt-2 flex flex-wrap gap-2">
+        {sources.map((source) => (
+          <li key={source.ref}>
+            <Link
+              href={sourceHref(workspaceId, source)}
+              className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 py-1 text-[12px] text-foreground/80 transition duration-150 hover:border-accent/40 hover:bg-accent-soft hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus max-md:min-h-11"
+            >
+              <span className="font-medium tabular-nums text-accent">[{source.ref}]</span>
+              <span className="[overflow-wrap:anywhere]">
+                {source.title}
+                {source.kind === 'document' && ` · section ${source.chunk}`}
+              </span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 export type KnowledgeCounts = { knowledge: number; policies: number };
 
@@ -48,8 +80,8 @@ export function WorkspaceAnalystForm({
 
   const run = async (id: number, text: string) => {
     try {
-      const { answer } = await askMerchantBusinessAnalyst(workspaceId, text);
-      setTurns((all) => all.map((turn) => (turn.id === id ? { ...turn, status: 'done', answer } : turn)));
+      const { answer, sources = [] } = await askMerchantBusinessAnalyst(workspaceId, text);
+      setTurns((all) => all.map((turn) => (turn.id === id ? { ...turn, status: 'done', answer, sources } : turn)));
     } catch {
       setTurns((all) => all.map((turn) => (turn.id === id ? { ...turn, status: 'error' } : turn)));
     }
@@ -79,7 +111,7 @@ export function WorkspaceAnalystForm({
           <section className="rounded-2xl border border-border bg-surface p-6 shadow-panel">
             <h2 className="font-display text-[22px] font-normal leading-8 text-foreground">What would you like to know?</h2>
             <p className="mt-2 text-[13px] leading-5 text-muted-foreground">
-              Ask BRAYN answers only from the knowledge entries and policies you have added. It does not look at customer, order or revenue data from this page.
+              Ask BRAYN answers from your knowledge entries, policies, uploaded documents and workspace counts (customers, orders, opportunities), and cites what it used. It does not see individual customer details from this page, and it does not total order amounts because the store currency is not recorded.
             </p>
             {counts && (
               <p className="mt-3 text-xs tabular-nums text-muted-foreground">
@@ -143,6 +175,7 @@ export function WorkspaceAnalystForm({
                 {turn.status === 'done' && turn.answer && (
                   <>
                     <AnswerMarkdown source={turn.answer} />
+                    <AnswerSources workspaceId={workspaceId} sources={turn.sources ?? []} />
                     {CURRENCY_SYMBOL.test(turn.answer) && (
                       <p className="mt-3 text-xs text-muted-foreground">
                         BRAYN doesn’t record a currency for amounts yet — any currency symbol above is the analyst’s wording.
@@ -177,7 +210,7 @@ export function WorkspaceAnalystForm({
               submit();
             }
           }}
-          placeholder="Ask about your business policies and knowledge…"
+          placeholder="Ask about your business, policies, documents or workspace numbers…"
           rows={2}
           maxLength={2000}
           disabled={pending}

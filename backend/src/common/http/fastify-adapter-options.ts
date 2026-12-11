@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
 import type { FastifyServerOptions } from 'fastify';
+import multipart from '@fastify/multipart';
 import type { Env } from '../../config/env.schema';
 
 /**
@@ -37,4 +38,15 @@ export function fastifyAdapterOptions(env: Pick<Env, 'TRUST_PROXY_HOPS'>): Fasti
       return typeof incoming === 'string' && incoming.length > 0 ? incoming : randomUUID();
     },
   };
+}
+
+/**
+ * multipart/form-data support for knowledge document uploads (`main.ts` and HTTP specs). Global limits
+ * are a ceiling; the upload route applies its own per-request limits. No file is ever written to disk:
+ * the route buffers the single file in memory (bounded by fileSize) and discards it after extraction.
+ */
+export async function registerMultipart(app: NestFastifyApplication): Promise<void> {
+  await app.register(multipart, {
+    limits: { fileSize: 10 * 1024 * 1024, files: 1, fields: 0, parts: 1, headerPairs: 100 },
+  });
 }

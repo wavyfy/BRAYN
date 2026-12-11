@@ -6,6 +6,7 @@ import { IntelligenceEnginesModule } from '../intelligence-engines/intelligence-
 import { MerchantKnowledgeModule } from '../merchant-knowledge/merchant-knowledge.module';
 import { AiActionControlModule } from '../ai-action-control/ai-action-control.module';
 import { CommerceModule } from '../commerce/commerce.module';
+import { DashboardModule } from '../dashboard/dashboard.module';
 import { MerchantBusinessAnalystService } from './merchant-business-analyst.service';
 import { MerchantBusinessAnalystController } from './merchant-business-analyst.controller';
 import { ReadToolsService } from './read-tools.service';
@@ -55,7 +56,7 @@ import { SupportAgentService } from './support-agent.service';
  * duplicating product data here.
  */
 @Module({
-  imports: [WorkspaceModule, AiModule, CustomerIntelligenceModule, IntelligenceEnginesModule, MerchantKnowledgeModule, AiActionControlModule, CommerceModule],
+  imports: [WorkspaceModule, AiModule, CustomerIntelligenceModule, IntelligenceEnginesModule, MerchantKnowledgeModule, AiActionControlModule, CommerceModule, DashboardModule],
   controllers: [MerchantBusinessAnalystController],
   providers: [MerchantBusinessAnalystService, ReadToolsService, WriteToolsService, SalesAgentService, SupportAgentService],
   exports: [MerchantBusinessAnalystService],

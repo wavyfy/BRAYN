@@ -16,4 +16,9 @@ export class DashboardController {
   async get(@Param('workspaceId') workspaceId: string) {
     return this.dashboardService.getSummary(workspaceId);
   }
+
+  @Get('analytics')
+  async analytics(@Param('workspaceId') workspaceId: string) {
+    return this.dashboardService.getWorkspaceAnalytics(workspaceId);
+  }
 }
