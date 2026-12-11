@@ -120,7 +120,7 @@ export class SalesAgentService {
     ];
 
     const tools = [buildEscalationTool(), buildProductSearchTool()];
-    return runAgentTurn(this.aiGateway, messages, tools, CAPABILITY, {
+    return runAgentTurn(this.aiGateway, workspaceId, messages, tools, CAPABILITY, {
       [SEARCH_PRODUCTS_TOOL]: (call) => this.searchProducts(workspaceId, call),
     });
   }
