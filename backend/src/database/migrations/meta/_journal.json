@@ -407,6 +407,13 @@
       "when": 1795779991870,
       "tag": "0057_shopify_credential_lifecycle",
       "breakpoints": true
+    },
+    {
+      "idx": 58,
+      "version": "7",
+      "when": 1796968723299,
+      "tag": "0058_workspace_ai_credentials",
+      "breakpoints": true
     }
   ]
 }
