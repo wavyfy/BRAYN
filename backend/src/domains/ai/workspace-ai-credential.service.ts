@@ -2,15 +2,27 @@ import { Inject, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { and, eq, isNotNull, sql } from 'drizzle-orm';
 import { decryptCredential, encryptCredential, parseEncryptionKey } from '../../common/crypto/credential-cipher';
-import { AiCredentialInvalidError, AiNotConfiguredError, RateLimitError, UnauthenticatedError, ValidationError } from '../../common/errors/app-error';
+import {
+  AiCredentialInvalidError,
+  AiNotConfiguredError,
+  ConflictError,
+  RateLimitError,
+  ServiceUnavailableError,
+  UnauthenticatedError,
+  ValidationError,
+} from '../../common/errors/app-error';
 import { StructuredLoggerService } from '../../common/logging/structured-logger.service';
 import { DatabaseService } from '../../database/database.service';
 import { aiCredentialCheckWindows, workspaceAiCredentials } from '../../database/schema/workspace-ai-credentials';
 import type { Env } from '../../config/env.schema';
+import { ErasureLedgerGateState } from '../erasure-ledger/erasure-ledger-gate.state';
+import { ErasureLedgerService } from '../erasure-ledger/erasure-ledger.service';
 import { AI_PROVIDER, AiProviderFailure, type AiCredential, type AiFailureKind, type AiProvider } from './ai-provider.interface';
 
 /** OpenAI secret keys: `sk-` then key characters (covers sk-proj-/sk-svcacct- forms). Shape check only; the provider decides validity. */
 const OPENAI_KEY_SHAPE = /^sk-[A-Za-z0-9_-]{20,256}$/;
+
+const CHANGED_WHILE_SAVING = 'The AI key changed while this was being saved. Reload and try again.';
 
 const VALIDATION_MESSAGES: Record<AiFailureKind, string> = {
   invalid_key: 'OpenAI rejected this API key. Check that it is correct, active and not expired.',
@@ -49,6 +61,8 @@ export class WorkspaceAiCredentialService {
     private readonly config: ConfigService<Env, true>,
     @Inject(AI_PROVIDER) private readonly provider: AiProvider,
     private readonly logger: StructuredLoggerService,
+    private readonly ledger: ErasureLedgerService,
+    private readonly gate: ErasureLedgerGateState,
   ) {}
 
   supportedModels(): string[] {
@@ -106,7 +120,12 @@ export class WorkspaceAiCredentialService {
     }
   }
 
-  /** Validates, encrypts and stores (or replaces) the workspace key. Replacement bumps `version`. */
+  /**
+   * Validates, encrypts and stores (or replaces) the workspace key. A first key is a plain insert. Replacing a key
+   * retires the old one: the retirement (row id + the version being replaced) is recorded in the erasure ledger first,
+   * then the row is overwritten only if it is still that version (version + 1), so a restore of an older backup can
+   * delete the retired key again (ErasureLedgerReplayService). A concurrent change makes this fail with a conflict.
+   */
   async save(workspaceId: string, userId: string | undefined, apiKey: string, model: string): Promise<AiProviderStatus> {
     await this.validate(userId, apiKey, model);
     const now = new Date();
@@ -122,13 +141,36 @@ export class WorkspaceAiCredentialService {
       updatedByUserId: userId ?? null,
       updatedAt: now,
     };
-    await this.database.client
-      .insert(workspaceAiCredentials)
-      .values({ workspaceId, ...values, version: 1 })
-      .onConflictDoUpdate({
-        target: workspaceAiCredentials.workspaceId,
-        set: { ...values, version: sql`${workspaceAiCredentials.version} + 1` },
-      });
+    const existing = await this.row(workspaceId);
+    if (!existing) {
+      const inserted = await this.database.client
+        .insert(workspaceAiCredentials)
+        .values({ workspaceId, ...values, version: 1 })
+        .onConflictDoNothing({ target: workspaceAiCredentials.workspaceId })
+        .returning({ id: workspaceAiCredentials.id });
+      if (inserted.length === 0) throw new ConflictError(CHANGED_WHILE_SAVING);
+    } else {
+      await this.ledger.runRevocation(
+        { kind: 'ai_credential_revocation', workspaceId, credentialId: existing.id, version: existing.version, action: 'replaced' },
+        (mark) =>
+          this.database.transaction(async (tx) => {
+            const replaced = await tx
+              .update(workspaceAiCredentials)
+              .set({ ...values, version: sql`${workspaceAiCredentials.version} + 1` })
+              .where(
+                and(
+                  eq(workspaceAiCredentials.id, existing.id),
+                  eq(workspaceAiCredentials.workspaceId, workspaceId),
+                  eq(workspaceAiCredentials.version, existing.version),
+                ),
+              )
+              .returning({ id: workspaceAiCredentials.id });
+            // Unmarked, the recorded retirement stays unconfirmed and is never replayed.
+            if (replaced.length === 0) throw new ConflictError(CHANGED_WHILE_SAVING);
+            await mark(tx);
+          }),
+      );
+    }
     this.logger.event('log', 'Workspace AI credential saved', 'WorkspaceAiCredentialService', { workspaceId, model });
     return this.status(workspaceId, true);
   }
@@ -154,14 +196,42 @@ export class WorkspaceAiCredentialService {
     return this.status(workspaceId, true);
   }
 
-  /** Revoke = delete: no ciphertext survives, and AI features turn off immediately for new requests. */
+  /**
+   * Revoke = delete: no ciphertext survives, and AI features turn off immediately for new requests. Recorded in the
+   * erasure ledger first (row id + version), so a restore of an older backup deletes the key again. A re-added key
+   * gets a new row id and is never touched by that replay.
+   */
   async revoke(workspaceId: string): Promise<void> {
-    await this.database.client.delete(workspaceAiCredentials).where(eq(workspaceAiCredentials.workspaceId, workspaceId));
+    const existing = await this.row(workspaceId);
+    if (!existing) return;
+    await this.ledger.runRevocation(
+      { kind: 'ai_credential_revocation', workspaceId, credentialId: existing.id, version: existing.version, action: 'revoked' },
+      (mark) =>
+        this.database.transaction(async (tx) => {
+          const deleted = await tx
+            .delete(workspaceAiCredentials)
+            .where(and(eq(workspaceAiCredentials.id, existing.id), eq(workspaceAiCredentials.workspaceId, workspaceId)))
+            .returning({ id: workspaceAiCredentials.id });
+          if (deleted.length > 0) {
+            await mark(tx);
+            return;
+          }
+          // The key was revoked and re-added meanwhile: never delete a key the caller has not seen.
+          const [other] = await tx
+            .select({ id: workspaceAiCredentials.id })
+            .from(workspaceAiCredentials)
+            .where(eq(workspaceAiCredentials.workspaceId, workspaceId));
+          if (other) throw new ConflictError(CHANGED_WHILE_SAVING);
+        }),
+    );
     this.logger.event('log', 'Workspace AI credential revoked', 'WorkspaceAiCredentialService', { workspaceId });
   }
 
   /** Per AI call. No credential → AiNotConfiguredError; a key known to be rejected is not sent to the provider again. */
   async resolveForUse(workspaceId: string): Promise<ResolvedAiCredential> {
+    // While restore reconciliation is pending a restored row may hold a retired key: no AI call may use it. HTTP
+    // routes are already closed by RestoreGateGuard; this also covers AI calls from jobs and event handlers.
+    if (!this.gate.isOpen()) throw new ServiceUnavailableError('AI is unavailable while BRAYN completes a data recovery check.');
     const row = await this.row(workspaceId);
     if (!row) throw new AiNotConfiguredError();
     if (row.status === 'invalid') throw new AiCredentialInvalidError();

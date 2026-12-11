@@ -45,6 +45,12 @@ describe('erasure ledger entries and chain', () => {
         }),
       ),
     ).toThrow('valueHmac');
+    const aiKey = { kind: 'ai_credential_revocation', workspaceId: WS, credentialId: CUSTOMER, version: 2, action: 'replaced' } as const;
+    expect(() => validateEntry(entry('e1', { body: aiKey }))).not.toThrow();
+    expect(() => validateEntry(entry('e1', { body: { ...aiKey, credentialId: 'sk-not-an-id' } }))).toThrow('credentialId');
+    expect(() => validateEntry(entry('e1', { body: { ...aiKey, version: 0 } }))).toThrow('version');
+    expect(() => validateEntry(entry('e1', { body: { ...aiKey, version: 1.5 } }))).toThrow('version');
+    expect(() => validateEntry(entry('e1', { body: { ...aiKey, action: 'disabled' as 'revoked' } }))).toThrow('action');
   });
 
   it('appends idempotently by event id and refuses a different body under the same id', async () => {
