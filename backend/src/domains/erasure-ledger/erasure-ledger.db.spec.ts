@@ -28,6 +28,7 @@ import type { ErasureLedgerEntry } from './erasure-ledger.entry';
 import { ErasureLedgerGateService } from './erasure-ledger-gate.service';
 import { ErasureLedgerGateState } from './erasure-ledger-gate.state';
 import { ErasureLedgerReplayService } from './erasure-ledger-replay.service';
+import { assertLoopbackDatabaseUrl } from '../../test-support/assert-loopback-database';
 import { ErasureLedgerService } from './erasure-ledger.service';
 import { InMemoryHeadCheckpointStore, PostgresErasureLedgerSink } from './erasure-ledger.sink';
 
@@ -133,8 +134,8 @@ describe('Erasure ledger: live paths, recovery and restore gate (real DB)', { ti
   }
 
   beforeAll(async () => {
-    const appUrl = process.env.DATABASE_URL;
-    if (!appUrl) throw new Error('DATABASE_URL is not configured — this integration test requires a disposable database.');
+    // First statement: nothing below (database creation, ledger tables, unfiltered marker deletion) runs elsewhere.
+    const appUrl = assertLoopbackDatabaseUrl(process.env.DATABASE_URL);
     ledgerUrl = await siblingDatabase(appUrl, 'erasure_ledger');
     const checkpointUrl = await siblingDatabase(appUrl, 'erasure_checkpoint');
     const env = {

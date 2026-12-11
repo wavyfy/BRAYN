@@ -10,6 +10,9 @@ import { ErasureLedgerService } from '../domains/erasure-ledger/erasure-ledger.s
  *   status [--grace-minutes N]               compare the ledger (and its independent head checkpoint) with this database
  *   replay --dry-run [--grace-minutes N]     list what a replay would apply (read-only)
  *   replay --apply [--grace-minutes N]       apply lost erasures and confirmed revocations
+ *     [--accept-unverified <eventId>]...     settle a membership revocation recorded before entries carried a key id
+ *                                            that matches no member here. Only after checking that ERASURE_HMAC_SECRET
+ *                                            is the one it was recorded with: otherwise this lets a revoked member back.
  *
  * Replay refuses a ledger that fails verification (broken chain, tail missing against the checkpoint, markers here
  * that the ledger lacks). The running backend does the same automatically behind its restore gate; this is for
@@ -53,7 +56,9 @@ async function main() {
     } else if (command === 'replay') {
       const apply = flag('--apply');
       if (apply === flag('--dry-run')) throw new Error('Pass exactly one of --dry-run or --apply.');
-      const report = await app.get(ErasureLedgerReplayService).replay({ apply, graceMs });
+      const acceptUnverified = args.flatMap((arg, index) => (args[index - 1] === '--accept-unverified' ? [arg] : []));
+      if (acceptUnverified.length > 0 && !apply) throw new Error('--accept-unverified needs --apply.');
+      const report = await app.get(ErasureLedgerReplayService).replay({ apply, graceMs, acceptUnverified });
       console.log(JSON.stringify(report, null, 2));
       process.exitCode = report.failed ? 2 : 0;
     } else {

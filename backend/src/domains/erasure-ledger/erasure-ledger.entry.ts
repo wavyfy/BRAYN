@@ -30,6 +30,11 @@ export type ErasureLedgerBody =
       kind: 'membership_revocation';
       workspaceId: string;
       subjectHmac: string;
+      /**
+       * Id of the ERASURE_HMAC_SECRET that made `subjectHmac` (16 hex). Always written; absent only on entries recorded
+       * before it existed, which replay accepts only when the current secret matches a member (proof of the same key).
+       */
+      keyId?: string;
       action: 'removed' | 'role_changed';
       /** null for a removal; the role before the change for `role_changed`. */
       fromRole: string | null;
@@ -115,6 +120,7 @@ export function validateEntry(entry: ErasureLedgerEntry): void {
       break;
     case 'membership_revocation':
       if (!/^[0-9a-f]{64}$/.test(body.subjectHmac)) fail('subjectHmac');
+      if (body.keyId !== undefined && !/^[0-9a-f]{16}$/.test(body.keyId)) fail('keyId');
       if (body.action !== 'removed' && body.action !== 'role_changed') fail('action');
       if (body.action === 'removed' ? body.fromRole !== null || body.toRole !== null : !ROLE.test(body.fromRole ?? '') || !ROLE.test(body.toRole ?? '')) {
         fail('role');

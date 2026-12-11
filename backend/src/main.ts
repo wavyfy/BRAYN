@@ -6,6 +6,7 @@ import { AppModule } from './app.module';
 import { warnOnMissingProductionSecrets } from './common/config/startup-checks';
 import { registerHttpLogging } from './common/logging/http-logging.hook';
 import { corsOptions, fastifyAdapterOptions } from './common/http/fastify-adapter-options';
+import { applyGlobalPrefix } from './common/http/global-prefix';
 import { StructuredLoggerService } from './common/logging/structured-logger.service';
 import { initSentry } from './common/observability/sentry';
 import { loadConfiguration } from './config/configuration';
@@ -27,9 +28,7 @@ async function bootstrap() {
   const configService = app.get(ConfigService<Env, true>);
   app.enableCors(corsOptions(configService.get('FRONTEND_URL', { infer: true })));
 
-  // doc 29 §6 — REST API is versioned under /api/v1. health stays
-  // unversioned: it's an infrastructure liveness check, not a business API.
-  app.setGlobalPrefix('api/v1', { exclude: ['health'] });
+  applyGlobalPrefix(app);
 
   const logger = app.get(StructuredLoggerService);
   app.useLogger(logger);

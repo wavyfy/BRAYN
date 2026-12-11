@@ -40,13 +40,22 @@ export class WorkspaceMembershipService {
     change: (mark: (tx: NodePgDatabase, previous?: WorkspaceRole) => Promise<void>) => Promise<T>,
   ): Promise<T> {
     const subjectHmac = this.ledger?.subjectHmac(workspaceId, userId);
+    if (this.ledger?.isConfigured() && !subjectHmac) {
+      // Never blocked (security first), but a restore could undo this change: make it visible.
+      this.logger.event('error', 'Membership change NOT recorded in the erasure ledger: ERASURE_HMAC_SECRET is not configured', 'WorkspaceMembership', {
+        workspaceId,
+        action,
+      });
+    }
     const current = this.ledger && subjectHmac ? await this.findMembership(workspaceId, userId) : null;
     if (!this.ledger || !subjectHmac || !current || (action === 'role_changed' && current.role === toRole)) {
       return change(async () => undefined);
     }
     const fromRole = action === 'removed' ? null : current.role;
+    // keyId binds the entry to this secret: replay under another secret refuses it instead of finding no member.
+    const keyId = this.ledger.subjectKeyId() ?? undefined;
     return this.ledger.runRevocation(
-      { kind: 'membership_revocation', workspaceId, subjectHmac, action, fromRole, toRole },
+      { kind: 'membership_revocation', workspaceId, subjectHmac, keyId, action, fromRole, toRole },
       // `fromRole` was read outside the lock: if the role changed meanwhile, the entry stays unmarked and is never replayed.
       (mark) => change(async (tx, previous) => (action === 'removed' || previous === fromRole ? mark(tx) : undefined)),
     );

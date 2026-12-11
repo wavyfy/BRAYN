@@ -1,7 +1,7 @@
 import { Global, Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Env } from '../../config/env.schema';
-import { ErasureLedgerGateState } from './erasure-ledger-gate.state';
+import { ErasureLedgerGateState, recoveryEnforcement } from './erasure-ledger-gate.state';
 import { ERASURE_LEDGER_CHECKPOINT, ERASURE_LEDGER_SINK, ErasureLedgerService } from './erasure-ledger.service';
 import { InMemoryErasureLedgerSink, PostgresErasureLedgerSink, PostgresHeadCheckpointStore } from './erasure-ledger.sink';
 
@@ -35,7 +35,13 @@ import { InMemoryErasureLedgerSink, PostgresErasureLedgerSink, PostgresHeadCheck
       },
     },
     ErasureLedgerService,
-    ErasureLedgerGateState,
+    {
+      provide: ErasureLedgerGateState,
+      useFactory: () => {
+        const { enforced, reason } = recoveryEnforcement(process.env);
+        return new ErasureLedgerGateState(enforced, reason);
+      },
+    },
   ],
   exports: [ErasureLedgerService, ErasureLedgerGateState],
 })

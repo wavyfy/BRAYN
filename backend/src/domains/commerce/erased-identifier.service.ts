@@ -244,7 +244,8 @@ function hmac(secret: string, workspaceId: string, identifier: ErasedIdentifier)
     .digest('hex');
 }
 
-function fingerprint(secret: string): string {
+/** Non-secret id of ERASURE_HMAC_SECRET (block-list rows, ledger tombstones and membership revocations carry it). */
+export function fingerprint(secret: string): string {
   return createHmac('sha256', secret)
     .update(`${HMAC_CONTEXT}${SEP}key-id`)
     .digest('hex')
