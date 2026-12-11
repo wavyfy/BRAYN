@@ -14,6 +14,8 @@ import { IdempotencyModule } from './common/idempotency/idempotency.module';
 import { DatabaseModule } from './database/database.module';
 import { WorkspaceModule } from './domains/workspace/workspace.module';
 import { IntegrationModule } from './domains/integration/integration.module';
+import { ErasureLedgerModule } from './domains/erasure-ledger/erasure-ledger.module';
+import { ErasureLedgerCoreModule } from './domains/erasure-ledger/erasure-ledger-core.module';
 import { WebsiteTrackingModule } from './domains/website-tracking/website-tracking.module';
 import { CommerceModule } from './domains/commerce/commerce.module';
 import { IdentityResolutionModule } from './domains/identity-resolution/identity-resolution.module';
@@ -37,8 +39,10 @@ import { AutomationModule } from './domains/automation/automation.module';
     DatabaseModule,
     EventsModule,
     IdempotencyModule,
+    ErasureLedgerCoreModule,
     WorkspaceModule,
     IntegrationModule,
+    ErasureLedgerModule,
     WebsiteTrackingModule,
     CommerceModule,
     IdentityResolutionModule,

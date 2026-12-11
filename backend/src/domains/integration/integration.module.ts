@@ -112,6 +112,7 @@ import { ShopifyWebhookMigrationGuard } from './providers/shopify/shopify-webhoo
     IntegrationHealthService,
     ReconciliationRunService,
     ShopifyCredentialKeepAliveService,
+    CustomerErasureService,
   ],
 })
 export class IntegrationModule {}

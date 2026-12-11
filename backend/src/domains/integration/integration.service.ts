@@ -1,8 +1,10 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
+import { ErasureLedgerService } from '../erasure-ledger/erasure-ledger.service';
 import { ConfigService } from '@nestjs/config';
 import { and, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { DatabaseService } from '../../database/database.service';
+import { runThenHook, type ErasureTransactionOptions } from './erasure-transaction-hook';
 import { integrations } from '../../database/schema/integrations';
 import { commerceCustomers } from '../../database/schema/commerce-customers';
 import { commerceOrders } from '../../database/schema/commerce-orders';
@@ -166,6 +168,8 @@ export class IntegrationService {
     private readonly importRunService: ImportRunService,
     private readonly reconciliationRunService: ReconciliationRunService,
     private readonly eventBus: EventBus,
+    // Optional only so unit tests can build the service by hand; the app always provides it (ErasureLedgerCoreModule).
+    @Optional() private readonly ledger?: ErasureLedgerService,
   ) {}
 
   async listByWorkspace(workspaceId: string) {
@@ -414,13 +418,22 @@ export class IntegrationService {
       throw new NotFoundError('This workspace has no connection for that provider.');
     }
 
-    const [updated] = await this.database.client
-      .update(integrations)
-      .set({ status: 'disconnected', lastSyncError: null, credentials: null })
-      .where(expectedShopId ? and(eq(integrations.id, existing.id), eq(integrations.shopifyShopId, expectedShopId)) : eq(integrations.id, existing.id))
-      .returning(integrationPublicColumns);
-
-    return updated;
+    const revoke = (mark?: (tx: NodePgDatabase) => Promise<void>) =>
+      this.database.transaction(async (tx) => {
+        const [updated] = await tx
+          .update(integrations)
+          .set({ status: 'disconnected', lastSyncError: null, credentials: null })
+          .where(expectedShopId ? and(eq(integrations.id, existing.id), eq(integrations.shopifyShopId, expectedShopId)) : eq(integrations.id, existing.id))
+          .returning(integrationPublicColumns);
+        // Marked (and later confirmed) only when a row really changed, so a no-op is never replayed after a restore.
+        if (updated && mark) await mark(tx);
+        return updated;
+      });
+    // Recorded in the erasure ledger so a database restore cannot bring the cleared credentials back (doc 33); the
+    // ledger never blocks a revocation.
+    return this.ledger
+      ? this.ledger.runRevocation({ kind: 'integration_revocation', workspaceId, integrationId: existing.id }, revoke)
+      : revoke();
   }
 
   /**
@@ -559,14 +572,34 @@ export class IntegrationService {
    * integration's `commerce_customers` row is preserved here the same
    * way it already is there.
    */
+  /**
+   * Provider ids of one connection's source customers and orders, for erasure-ledger replay: it hashes them to find
+   * the rows a `customers/redact` named only by keyed hash. Ids only, no contact fields.
+   */
+  async listSourceExternalIds(
+    workspaceId: string,
+    integrationId: string,
+  ): Promise<{ customers: Array<{ provider: string; externalId: string }>; orders: Array<{ provider: string; externalId: string }> }> {
+    const customers = await this.database.client
+      .select({ provider: commerceCustomers.provider, externalId: commerceCustomers.externalId })
+      .from(commerceCustomers)
+      .where(and(eq(commerceCustomers.workspaceId, workspaceId), eq(commerceCustomers.integrationId, integrationId)));
+    const orders = await this.database.client
+      .select({ provider: commerceOrders.provider, externalId: commerceOrders.externalId })
+      .from(commerceOrders)
+      .where(and(eq(commerceOrders.workspaceId, workspaceId), eq(commerceOrders.integrationId, integrationId)));
+    return { customers, orders };
+  }
+
   async purgeCommerceCustomer(
     workspaceId: string,
     integrationId: string,
     externalId: string | undefined,
     orderExternalIds: string[] = [],
     tombstones?: RedactionTombstones,
+    options: ErasureTransactionOptions = {},
   ): Promise<{ found: boolean; canonicalCustomerRemoved: boolean; ordersErased: number }> {
-    return this.database.transaction(async (tx) => {
+    return this.database.transaction(async (tx) => runThenHook(tx, options, async () => {
       // Erasure lock first (before any row lock, same order as CustomerErasureService), then the block-list rows from
       // the request itself — written even when nothing is found here, so a never-imported or already-removed customer
       // cannot be created later by a sync or webhook. Same transaction as the deletes: all of it commits or none does.
@@ -632,7 +665,7 @@ export class IntegrationService {
         : false;
 
       return { found: true, canonicalCustomerRemoved, ordersErased };
-    });
+    }));
   }
 
   /** Erases listed orders (by provider order id) of one integration, with their unlinked checkout signals. */
@@ -737,8 +770,8 @@ export class IntegrationService {
    * calls for. A no-op (returns `found: false`) if the id doesn't exist —
    * a repeat delivery for an already-erased shop is safe.
    */
-  async eraseIntegrationForShopRedact(integrationId: string): Promise<{ found: boolean }> {
-    return this.database.transaction(async (tx) => {
+  async eraseIntegrationForShopRedact(integrationId: string, options: ErasureTransactionOptions = {}): Promise<{ found: boolean }> {
+    return this.database.transaction(async (tx) => runThenHook(tx, options, async () => {
       const [integration] = await tx.select().from(integrations).where(eq(integrations.id, integrationId)).limit(1);
       if (!integration) {
         return { found: false };
@@ -767,7 +800,7 @@ export class IntegrationService {
         .where(eq(integrations.id, integration.id));
 
       return { found: true };
-    });
+    }));
   }
 
   /**

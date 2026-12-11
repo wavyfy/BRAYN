@@ -1,4 +1,6 @@
-import { Injectable } from '@nestjs/common';
+import { runThenHook, type ErasureTransactionOptions } from './erasure-transaction-hook';
+import { randomUUID } from 'node:crypto';
+import { Injectable, Optional } from '@nestjs/common';
 import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { DatabaseService } from '../../database/database.service';
@@ -11,7 +13,8 @@ import { commerceOrders } from '../../database/schema/commerce-orders';
 import { websiteEvents } from '../../database/schema/website-events';
 import { websiteSessions } from '../../database/schema/website-sessions';
 import { websiteVisitors } from '../../database/schema/website-visitors';
-import { NotFoundError } from '../../common/errors/app-error';
+import { NotFoundError, ServiceUnavailableError } from '../../common/errors/app-error';
+import { ErasureLedgerService } from '../erasure-ledger/erasure-ledger.service';
 import {
   ErasedIdentifierService,
   emailIdentifier,
@@ -57,9 +60,17 @@ export class CustomerErasureService {
     private readonly database: DatabaseService,
     private readonly integrationService: IntegrationService,
     private readonly erasedIdentifiers: ErasedIdentifierService,
+    // Optional only so unit tests can build the service by hand; the app always provides it (ErasureLedgerCoreModule).
+    @Optional() private readonly ledger?: ErasureLedgerService,
   ) {}
 
-  async eraseCanonicalCustomer(
+  /**
+   * The merchant-facing erasure (doc 33): the intent is written to the external erasure ledger first, and the erasure
+   * runs only if that succeeded (otherwise 503, nothing erased). The applied marker commits with the erasure, so
+   * success is reported only for an erasure that committed. Afterwards the block-list hashes it wrote are appended to
+   * the ledger, so a restore to a point before this customer existed still blocks re-import of them.
+   */
+  async eraseCanonicalCustomerLedgered(
     workspaceId: string,
     canonicalCustomerId: string,
     actorUserId: string,
@@ -68,8 +79,41 @@ export class CustomerErasureService {
       throw new NotFoundError('Customer not found.');
     }
     this.erasedIdentifiers.requireConfigured();
+    if (!this.ledger) {
+      throw new ServiceUnavailableError('The erasure ledger is not configured; erasure is refused until it is.');
+    }
+    // Cheap pre-check so an unknown id never leaves an intent in the ledger; the erasure checks again under its lock.
+    const [exists] = await this.database.client
+      .select({ id: canonicalCustomers.id })
+      .from(canonicalCustomers)
+      .where(and(eq(canonicalCustomers.workspaceId, workspaceId), eq(canonicalCustomers.id, canonicalCustomerId)));
+    if (!exists) {
+      throw new NotFoundError('Customer not found.');
+    }
+    const eventId = `person-erasure:${randomUUID()}`;
+    const erased: ErasedIdentifier[] = [];
+    const result = await this.ledger.runLedgered(
+      { eventId, recordedAt: new Date().toISOString(), body: { kind: 'person_erasure', workspaceId, canonicalCustomerId } },
+      (options) => this.eraseCanonicalCustomer(workspaceId, canonicalCustomerId, actorUserId, options, erased),
+    );
+    await this.ledger.appendTombstones(eventId, workspaceId, this.erasedIdentifiers.tombstonesFor(workspaceId, erased));
+    return result;
+  }
 
-    return this.database.transaction(async (tx) => {
+  async eraseCanonicalCustomer(
+    workspaceId: string,
+    canonicalCustomerId: string,
+    actorUserId: string,
+    options: ErasureTransactionOptions = {},
+    /** Receives the identifiers put on the block list (after the transaction body ran). */
+    erasedOut?: ErasedIdentifier[],
+  ): Promise<CustomerErasureResult> {
+    if (!UUID_PATTERN.test(canonicalCustomerId)) {
+      throw new NotFoundError('Customer not found.');
+    }
+    this.erasedIdentifiers.requireConfigured();
+
+    return this.database.transaction(async (tx) => runThenHook(tx, options, async () => {
       await this.erasedIdentifiers.lockExclusive(tx, workspaceId);
 
       const rootId = await this.resolveSurvivor(tx, workspaceId, canonicalCustomerId);
@@ -193,6 +237,7 @@ export class CustomerErasureService {
         );
       }
       const identifiersBlocked = await this.erasedIdentifiers.record(tx, workspaceId, identifiers);
+      erasedOut?.splice(0, erasedOut.length, ...identifiers);
 
       // Every source row is gone, so the root (and the customers merged into it) is orphaned and fully purged.
       await this.integrationService.purgeCanonicalCustomerIfOrphaned(tx, workspaceId, rootId);
@@ -206,7 +251,7 @@ export class CustomerErasureService {
       };
       await tx.insert(customerErasures).values({ workspaceId, actorUserId, ...result });
       return result;
-    });
+    }));
   }
 
   /** The surviving customer for a (possibly merged) id — a merged customer is the same person as its survivor. Locks the row. */

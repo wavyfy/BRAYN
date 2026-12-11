@@ -21,6 +21,10 @@ function makeEnv(overrides: Partial<Env>): Env {
     TRUST_PROXY_HOPS: 1,
     BRAYN_INTERNAL_CRON_SECRET: 'c'.repeat(64),
     ERASURE_HMAC_SECRET: 'e'.repeat(64),
+    ERASURE_LEDGER_DATABASE_URL: 'postgres://ledger.example/ledger',
+    ERASURE_LEDGER_CHECKPOINT_DATABASE_URL: 'postgres://checkpoint.example/checkpoint',
+    ERASURE_LEDGER_GATE_INTERVAL_MS: 60_000,
+    ERASURE_LEDGER_GRACE_MS: 600_000,
     ...overrides,
   };
 }

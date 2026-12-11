@@ -38,7 +38,7 @@ export class CustomerErasureController {
     if (!actorUserId) {
       throw new UnauthenticatedError();
     }
-    return this.customerErasureService.eraseCanonicalCustomer(
+    return this.customerErasureService.eraseCanonicalCustomerLedgered(
       workspaceId,
       canonicalCustomerId,
       actorUserId,

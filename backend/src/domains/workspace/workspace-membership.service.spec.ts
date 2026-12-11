@@ -195,6 +195,23 @@ describe('WorkspaceMembershipService', () => {
       expect(tx.delete).toHaveBeenCalled();
     });
 
+    it('removeMember() still removes, but logs an error, when the ledger is on and ERASURE_HMAC_SECRET is missing', async () => {
+      const { tx } = makeTx('admin', [[member('user_2', 'support')]], { delete: vi.fn(() => makeChain(undefined)) });
+      const logger = makeLogger();
+      const ledger = { isConfigured: () => true, subjectHmac: () => null, runRevocation: vi.fn() };
+      const database = { transaction: vi.fn((fn: (t: unknown) => unknown) => fn(tx)), client: { insert: vi.fn(() => makeChain(undefined)) } };
+      const service = new WorkspaceMembershipService(database as unknown as DatabaseService, logger, ledger as never);
+
+      await service.removeMember('ws_1', 'user_1', 'user_2');
+
+      expect(tx.delete).toHaveBeenCalled();
+      expect(ledger.runRevocation).not.toHaveBeenCalled();
+      expect(logger.event).toHaveBeenCalledWith('error', expect.stringContaining('ERASURE_HMAC_SECRET is not configured'), 'WorkspaceMembership', {
+        workspaceId: 'ws_1',
+        action: 'removed',
+      });
+    });
+
     it('removeMember() throws NotFoundError when the membership does not exist', async () => {
       const { tx } = makeTx('owner', [[]]);
 

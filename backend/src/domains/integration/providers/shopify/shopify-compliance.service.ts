@@ -1,6 +1,6 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { and, eq, inArray, isNotNull, or, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
@@ -8,10 +8,11 @@ import { DatabaseService } from '../../../../database/database.service';
 import { LockBudget, lockWithin } from '../../../../database/lock-wait';
 import { customerDataRequests } from '../../../../database/schema/customer-data-requests';
 import { shopifyComplianceWebhooks } from '../../../../database/schema/shopify-compliance-webhooks';
-import { ConflictError, NotFoundError, ProviderError, UnauthenticatedError, ValidationError } from '../../../../common/errors/app-error';
+import { ConflictError, NotFoundError, ProviderError, ServiceUnavailableError, UnauthenticatedError, ValidationError } from '../../../../common/errors/app-error';
 import { StructuredLoggerService } from '../../../../common/logging/structured-logger.service';
 import { IntegrationService, type RedactionTombstones } from '../../integration.service';
-import { emailIdentifier, ErasedIdentifierService, orderIdentifier, sourceIdentifier } from '../../../commerce/erased-identifier.service';
+import { emailIdentifier, ErasedIdentifierService, orderIdentifier, sourceIdentifier, type ErasedIdentifier } from '../../../commerce/erased-identifier.service';
+import { ErasureLedgerService } from '../../../erasure-ledger/erasure-ledger.service';
 import { isJsonObject, shopifyNumericId, verifyShopifyHmac } from './shopify.adapter';
 import { complianceOpenIssueCounts } from './shopify-compliance-retention';
 import { decryptCredential, encryptCredential, InvalidEncryptionKeyError, parseEncryptionKey } from '../../../../common/crypto/credential-cipher';
@@ -41,6 +42,16 @@ type Outcome = 'erased' | 'nothing_found' | 'recorded' | 'unknown_shop' | 'shape
 type ExceptionReason = 'unknown_shop' | 'identity_conflict' | 'shape_mismatch' | 'customer_unresolved';
 type Holder = { id: string; workspaceId: string; shopifyShopId: string | null };
 type Claim = { webhookId: string; attempt: number };
+
+/**
+ * The erasure-ledger event id of one holder's part of a delivery: stable across Shopify's redeliveries and operator
+ * replay, so retries append nothing new. The webhook id header is not covered by the HMAC, so an unexpected one is
+ * hashed rather than trusted as an id.
+ */
+export function complianceLedgerEventId(webhookId: string, integrationId: string): string {
+  const id = /^[A-Za-z0-9._-]{1,100}$/.test(webhookId) ? webhookId : createHash('sha256').update(webhookId).digest('hex');
+  return `shopify-compliance:${id}:${integrationId}`;
+}
 
 /**
  * Each topic is processed only for a body with its documented shape. "Carrying" a key means it is present with any
@@ -104,7 +115,17 @@ export class ShopifyComplianceService {
     private readonly integrationService: IntegrationService,
     private readonly logger: StructuredLoggerService,
     private readonly erasedIdentifiers: ErasedIdentifierService,
+    // Optional only so unit tests can build the service by hand; without it erasures are refused (503), never unledgered.
+    @Optional() private readonly ledger?: ErasureLedgerService,
   ) {}
+
+  /** Every erasure is written to the external ledger before it runs (doc 33); no ledger, no erasure. */
+  private requireLedger(): ErasureLedgerService {
+    if (!this.ledger) {
+      throw new ServiceUnavailableError('The erasure ledger is not configured; erasure is refused until it is.');
+    }
+    return this.ledger;
+  }
 
   async handle(topic: string, rawBody: string, headers: Record<string, string>): Promise<void> {
     const clientSecret = this.config.get('SHOPIFY_APP_CLIENT_SECRET', { infer: true });
@@ -242,10 +263,18 @@ export class ShopifyComplianceService {
       } else if (holders.length === 0) {
         outcome = 'unknown_shop';
       } else if (topic === 'customers/redact') {
-        outcome = await this.redactCustomer(holders, body, shopDomain);
+        outcome = await this.redactCustomer(claim, holders, body, shopDomain);
       } else if (topic === 'shop/redact') {
+        const ledger = this.requireLedger();
         for (const holder of holders) {
-          await this.integrationService.eraseIntegrationForShopRedact(holder.id);
+          await ledger.runLedgered(
+            {
+              eventId: complianceLedgerEventId(claim.webhookId, holder.id),
+              recordedAt: new Date().toISOString(),
+              body: { kind: 'shop_redact', workspaceId: holder.workspaceId, integrationId: holder.id, shopId: shopId ?? null },
+            },
+            (options) => this.integrationService.eraseIntegrationForShopRedact(holder.id, options),
+          );
         }
         this.logger.event('log', 'Shopify shop/redact processed', 'ShopifyComplianceService', { shopDomain, matchedIntegrations: holders.length });
         outcome = 'erased';
@@ -405,7 +434,7 @@ export class ShopifyComplianceService {
   }
 
   /** Erases the customer and the orders Shopify lists, in every workspace that holds the store's data. */
-  private async redactCustomer(holders: Holder[], body: ShopifyCompliancePayload, shopDomain: string): Promise<Outcome> {
+  private async redactCustomer(claim: Claim, holders: Holder[], body: ShopifyCompliancePayload, shopDomain: string): Promise<Outcome> {
     const externalId = shopifyNumericId(body.customer?.id);
     const orderIds = Array.isArray(body.orders_to_redact) ? body.orders_to_redact.map(String) : [];
     const requestEmail = emailIdentifier(body.customer?.email);
@@ -420,6 +449,7 @@ export class ShopifyComplianceService {
     // An email-only request (no numeric customer id, no orders) erases nothing — the stopgap `customer_unresolved`
     // exception keeps it open for an operator — but its email is still blocked, so the person cannot be recreated.
     this.erasedIdentifiers.requireConfigured();
+    const ledger = this.requireLedger();
 
     // Each holder (live, or retained after a disconnect) is erased scoped to its own integration. Sequential: a failure
     // throws (non-2xx) so Shopify redelivers; erasure is idempotent, so holders already done are a no-op on retry.
@@ -431,18 +461,36 @@ export class ShopifyComplianceService {
     const lockBudget = new LockBudget();
     for (const holder of holders) {
       // Per workspace: the block list is workspace-keyed, so another workspace's data is never touched or blocked.
+      const requested: ErasedIdentifier[] = [
+        ...(externalId === undefined ? [] : [sourceIdentifier('shopify', externalId)]),
+        ...orderIds.map((id) => orderIdentifier('shopify', id)),
+        ...(requestEmail ? [requestEmail] : []),
+      ];
+      let foundEmails: ErasedIdentifier[] = [];
       const tombstones: RedactionTombstones = {
         lock: (tx) => lockWithin(tx, lockBudget, 'customer-erasure', () => this.erasedIdentifiers.lockExclusive(tx, holder.workspaceId)),
         record: async (tx, extraEmails) => {
-          await this.erasedIdentifiers.record(tx, holder.workspaceId, [
-            ...(externalId === undefined ? [] : [sourceIdentifier('shopify', externalId)]),
-            ...orderIds.map((id) => orderIdentifier('shopify', id)),
-            ...(requestEmail ? [requestEmail] : []),
-            ...extraEmails.flatMap((email) => emailIdentifier(email) ?? []),
-          ]);
+          foundEmails = extraEmails.flatMap((email) => emailIdentifier(email) ?? []);
+          await this.erasedIdentifiers.record(tx, holder.workspaceId, [...requested, ...foundEmails]);
         },
       };
-      const result = await this.integrationService.purgeCommerceCustomer(holder.workspaceId, holder.id, externalId, orderIds, tombstones);
+      // Intent first: the ledger holds only keyed hashes of the request's identifiers. Ledger down = 503, nothing erased.
+      const eventId = complianceLedgerEventId(claim.webhookId, holder.id);
+      const result = await ledger.runLedgered(
+        {
+          eventId,
+          recordedAt: new Date().toISOString(),
+          body: {
+            kind: 'customers_redact',
+            workspaceId: holder.workspaceId,
+            integrationId: holder.id,
+            tombstones: this.erasedIdentifiers.tombstonesFor(holder.workspaceId, requested),
+          },
+        },
+        (options) => this.integrationService.purgeCommerceCustomer(holder.workspaceId, holder.id, externalId, orderIds, tombstones, options),
+      );
+      // E-mails found on the erased rows (not in the request) are blocked too; recorded after commit for restores.
+      await ledger.appendTombstones(eventId, holder.workspaceId, this.erasedIdentifiers.tombstonesFor(holder.workspaceId, foundEmails));
       found += result.found ? 1 : 0;
       canonicalCustomersRemoved += result.canonicalCustomerRemoved ? 1 : 0;
       ordersErased += result.ordersErased;

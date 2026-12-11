@@ -148,7 +148,7 @@ describe('IntegrationService', () => {
         select: makeSelectQueue([[existing]]),
         update: vi.fn(() => updateChain),
       };
-      const service = new IntegrationService({ client } as unknown as DatabaseService, makeConfig(), makeRegistry(), makeImportRunService(), makeReconciliationRunService(), makeEventBus());
+      const service = new IntegrationService({ client, transaction: (fn: (tx: unknown) => unknown) => fn(client) } as unknown as DatabaseService, makeConfig(), makeRegistry(), makeImportRunService(), makeReconciliationRunService(), makeEventBus());
 
       const result = await service.disconnect('ws_1', 'shopify');
 
@@ -158,7 +158,7 @@ describe('IntegrationService', () => {
 
     it('throws NotFoundError when the workspace has no connection for that provider', async () => {
       const client = { select: makeSelectQueue([[]]) };
-      const service = new IntegrationService({ client } as unknown as DatabaseService, makeConfig(), makeRegistry(), makeImportRunService(), makeReconciliationRunService(), makeEventBus());
+      const service = new IntegrationService({ client, transaction: (fn: (tx: unknown) => unknown) => fn(client) } as unknown as DatabaseService, makeConfig(), makeRegistry(), makeImportRunService(), makeReconciliationRunService(), makeEventBus());
 
       await expect(service.disconnect('ws_1', 'shopify')).rejects.toMatchObject({ code: 'NOT_FOUND' });
     });
@@ -167,7 +167,7 @@ describe('IntegrationService', () => {
       const existing = { id: 'int_1', workspaceId: 'ws_1', provider: 'shopify', status: 'connected', credentials: 'encrypted-blob' };
       const updateChain = makeChain([{ ...existing, status: 'disconnected', credentials: null }]);
       const client = { select: makeSelectQueue([[existing]]), update: vi.fn(() => updateChain) };
-      const service = new IntegrationService({ client } as unknown as DatabaseService, makeConfig(), makeRegistry(), makeImportRunService(), makeReconciliationRunService(), makeEventBus());
+      const service = new IntegrationService({ client, transaction: (fn: (tx: unknown) => unknown) => fn(client) } as unknown as DatabaseService, makeConfig(), makeRegistry(), makeImportRunService(), makeReconciliationRunService(), makeEventBus());
 
       await service.disconnect('ws_1', 'shopify');
 
@@ -179,7 +179,7 @@ describe('IntegrationService', () => {
       const existing = { id: 'int_1', workspaceId: 'ws_1', provider: 'shopify', status: 'connected', credentials: 'encrypted-blob' };
       const updateChain = makeChain([{ ...existing, status: 'disconnected', credentials: null }]);
       const client = { select: makeSelectQueue([[existing]]), update: vi.fn(() => updateChain) };
-      const service = new IntegrationService({ client } as unknown as DatabaseService, makeConfig(), makeRegistry(), makeImportRunService(), makeReconciliationRunService(), makeEventBus());
+      const service = new IntegrationService({ client, transaction: (fn: (tx: unknown) => unknown) => fn(client) } as unknown as DatabaseService, makeConfig(), makeRegistry(), makeImportRunService(), makeReconciliationRunService(), makeEventBus());
 
       await service.disconnect('ws_1', 'shopify');
 
@@ -192,7 +192,7 @@ describe('IntegrationService', () => {
       const existing = { id: 'int_1', workspaceId: 'ws_1', provider: 'shopify', status: 'connected' };
       const updateChain = makeChain([{ ...existing, status: 'disconnected', credentials: null }]);
       const client = { select: makeSelectQueue([[existing]]), update: vi.fn(() => updateChain) };
-      const service = new IntegrationService({ client } as unknown as DatabaseService, makeConfig(), makeRegistry(), makeImportRunService(), makeReconciliationRunService(), makeEventBus());
+      const service = new IntegrationService({ client, transaction: (fn: (tx: unknown) => unknown) => fn(client) } as unknown as DatabaseService, makeConfig(), makeRegistry(), makeImportRunService(), makeReconciliationRunService(), makeEventBus());
 
       await service.disconnect('ws_1', 'shopify');
 
@@ -206,7 +206,7 @@ describe('IntegrationService', () => {
       const otherIntegrationId = 'int_2';
       const updateChain = makeChain([{ ...existing, status: 'disconnected', credentials: null }]);
       const client = { select: makeSelectQueue([[existing]]), update: vi.fn(() => updateChain) };
-      const service = new IntegrationService({ client } as unknown as DatabaseService, makeConfig(), makeRegistry(), makeImportRunService(), makeReconciliationRunService(), makeEventBus());
+      const service = new IntegrationService({ client, transaction: (fn: (tx: unknown) => unknown) => fn(client) } as unknown as DatabaseService, makeConfig(), makeRegistry(), makeImportRunService(), makeReconciliationRunService(), makeEventBus());
 
       await service.disconnect('ws_1', 'shopify');
 
@@ -221,7 +221,7 @@ describe('IntegrationService', () => {
       // connectCredentials() reads the row for its stored shop id, then setCredentials() reads it again.
       const client = { select: makeSelectQueue([[disconnectedIntegration], [disconnectedIntegration]]), update: vi.fn(() => updateChain) };
       const service = new IntegrationService(
-        { client } as unknown as DatabaseService,
+        { client, transaction: (fn: (tx: unknown) => unknown) => fn(client) } as unknown as DatabaseService,
         makeConfig(),
         makeRegistry(adapter),
         makeImportRunService(),

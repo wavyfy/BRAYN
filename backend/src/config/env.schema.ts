@@ -133,6 +133,17 @@ export const envSchema = z.object({
   // already has erased identifiers. Do NOT rotate: stored HMACs can't be re-keyed, so a new value makes ingestion
   // for those workspaces fail closed. e.g. `openssl rand -hex 32`, distinct per environment.
   ERASURE_HMAC_SECRET: z.string().min(32).optional(),
+
+  // Restore-safe erasure ledger (doc 33): a PostgreSQL database OUTSIDE the application database's restore boundary.
+  // Refused if it is the application database. Unset → the ledger is off and anything that requires it fails closed.
+  ERASURE_LEDGER_DATABASE_URL: z.string().url().optional(),
+  // Third store, independent of the application database and the ledger: the ledger head is checkpointed here after
+  // every append, so a ledger that lost its tail is detected. Refused if it is either of the other two.
+  ERASURE_LEDGER_CHECKPOINT_DATABASE_URL: z.string().url().optional(),
+  // How often the restore gate compares the ledger with this database (0 = only at boot), and how old an unmarked
+  // intent must be before it is retried (an erasure still committing on the other backend must not be re-run).
+  ERASURE_LEDGER_GATE_INTERVAL_MS: z.coerce.number().int().min(0).default(60_000),
+  ERASURE_LEDGER_GRACE_MS: z.coerce.number().int().min(0).default(600_000),
 });
 
 export type Env = z.infer<typeof envSchema>;
