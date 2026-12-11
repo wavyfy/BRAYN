@@ -6,7 +6,9 @@ import { SectionGroup } from '@/components/ui/section';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { ThemeToggle } from '@/components/theme';
 import { Avatar } from '@/components/ui/avatar';
-import { CustomersIcon, MoonIcon, SettingsIcon } from '@/components/ui/icons';
+import { AskIcon, CustomersIcon, MoonIcon, SettingsIcon } from '@/components/ui/icons';
+import { loadAiProviderStatus } from '@/lib/ai-provider-status';
+import { AiProviderSettings } from './ai-provider-settings';
 import { formatDate } from '@/lib/format';
 import { RenameWorkspaceForm } from '../rename-workspace-form';
 import { MembersCard, type Membership } from '../members-card';
@@ -40,6 +42,7 @@ export default async function SettingsPage(props: { params: Promise<{ workspaceI
   }
   const role = memberships.find((membership) => membership.id === workspace.id)?.role;
   const canManage = role === 'owner' || role === 'admin';
+  const aiStatus = await loadAiProviderStatus(workspaceId);
 
   return (
     <main>
@@ -89,6 +92,16 @@ export default async function SettingsPage(props: { params: Promise<{ workspaceI
                   </div>
                 </dl>
               </Card>
+            </SectionGroup>
+
+            <SectionGroup
+              id="ai-provider"
+              className="border-t border-border pt-8"
+              icon={<AskIcon />}
+              title="AI provider"
+              description="BRAYN uses this workspace's own OpenAI API key for Ask BRAYN, customer summaries and AI agents. AI features stay off until a working key is saved."
+            >
+              <AiProviderSettings workspaceId={workspace.id} status={aiStatus} canManage={canManage} />
             </SectionGroup>
 
             <SectionGroup id="appearance" className="border-t border-border pt-8" icon={<MoonIcon />} title="Appearance" description="Light, dark, or follow your device. Saved in this browser only.">

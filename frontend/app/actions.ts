@@ -251,3 +251,38 @@ export async function eraseCustomer(
     throw error;
   }
 }
+
+type AiProviderResult = { ok: true; status: import('@/lib/ai-provider').AiProviderStatus } | { ok: false; message: string };
+
+/** BYOK key management. The key goes straight to the API and is never returned or kept by the frontend. */
+async function aiProviderCall(workspaceId: string, method: 'PUT' | 'PATCH', body: object): Promise<AiProviderResult> {
+  try {
+    const status = await apiFetch(`/api/v1/workspaces/${workspaceId}/ai-provider`, { method, body: JSON.stringify(body) });
+    return { ok: true, status };
+  } catch (error) {
+    if (error instanceof ApiError) return { ok: false, message: error.message };
+    throw error;
+  }
+}
+
+export async function saveAiProviderKey(workspaceId: string, apiKey: string, model: string): Promise<AiProviderResult> {
+  return aiProviderCall(workspaceId, 'PUT', { apiKey, model });
+}
+
+export async function setAiProviderModel(workspaceId: string, model: string): Promise<AiProviderResult> {
+  return aiProviderCall(workspaceId, 'PATCH', { model });
+}
+
+export async function testAiProviderKey(workspaceId: string, apiKey: string, model: string): Promise<{ ok: true } | { ok: false; message: string }> {
+  try {
+    await apiFetch(`/api/v1/workspaces/${workspaceId}/ai-provider/validate`, { method: 'POST', body: JSON.stringify({ apiKey, model }) });
+    return { ok: true };
+  } catch (error) {
+    if (error instanceof ApiError) return { ok: false, message: error.message };
+    throw error;
+  }
+}
+
+export async function removeAiProviderKey(workspaceId: string) {
+  return apiFetch(`/api/v1/workspaces/${workspaceId}/ai-provider`, { method: 'DELETE' });
+}
