@@ -27,6 +27,7 @@ import { ShopifyOAuthStartController, ShopifyOAuthCallbackController } from './p
 import { ShopifyComplianceService } from './providers/shopify/shopify-compliance.service';
 import { ShopifyComplianceController } from './providers/shopify/shopify-compliance.controller';
 import { ShopifyUninstallService } from './providers/shopify/shopify-uninstall.service';
+import { ShopifyPixelService } from './providers/shopify/shopify-pixel.service';
 import { ShopifyUninstallController } from './providers/shopify/shopify-uninstall.controller';
 import { WooCommerceAdapter } from './providers/woocommerce/woocommerce.adapter';
 import { WooCommerceWebhookSetupService } from './providers/woocommerce/woocommerce-webhook-setup.service';
@@ -95,6 +96,7 @@ import { ShopifyWebhookMigrationGuard } from './providers/shopify/shopify-webhoo
     ShopifyOAuthHandoffGuard,
     ShopifyComplianceService,
     ShopifyUninstallService,
+    ShopifyPixelService,
     WooCommerceAdapter,
     WooCommerceWebhookSetupService,
     FlexyPeAdapter,
@@ -105,6 +107,7 @@ import { ShopifyWebhookMigrationGuard } from './providers/shopify/shopify-webhoo
     ShopifyCredentialKeepAliveService,
   ],
   exports: [
+    ShopifyPixelService,
     IntegrationService,
     ProviderRegistry,
     ImportRunService,

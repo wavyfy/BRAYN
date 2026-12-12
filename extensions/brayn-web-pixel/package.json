@@ -1,0 +1,14 @@
+{
+  "name": "brayn-web-pixel",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "main": "src/index.ts",
+  "devDependencies": {
+    "@shopify/web-pixels-extension": "2.18.0",
+    "typescript": "^5.6.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p ."
+  }
+}

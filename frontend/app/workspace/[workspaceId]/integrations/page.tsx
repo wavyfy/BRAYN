@@ -10,6 +10,8 @@ import { ConnectForm } from './connect-form';
 import { ShopifyConnect } from './shopify-connect';
 import { IntegrationActions, type ImportRun } from './integration-actions';
 import { WooCommerceWebhookSetup, type WooCommerceWebhookSettings } from './woocommerce-webhook-setup';
+import { ShopifyPixelSetup } from './shopify-pixel-setup';
+import type { ShopifyPixelState } from '@/app/actions';
 import { WebsiteTrackingConnect, WebsiteTrackingSetup, type WebsiteTrackingSettings } from './website-tracking-setup';
 
 type Integration = {
@@ -177,13 +179,18 @@ export default async function IntegrationsPage(props: {
   const websiteTrackingLive = websiteTracking !== null && websiteTracking.status !== 'disconnected';
 
   const woocommerceLive = woocommerce !== null && woocommerce.status !== 'disconnected';
-  const [shopifyImport, woocommerceImport, websiteTrackingSettings, woocommerceWebhookSettings] = await Promise.all([
+  const shopifyLive = shopify !== null && shopify.status !== 'disconnected';
+  const [shopifyImport, woocommerceImport, websiteTrackingSettings, woocommerceWebhookSettings, shopifyPixel] = await Promise.all([
     shopify && shopify.status !== 'disconnected' ? apiFetch(`/api/v1/workspaces/${workspaceId}/integrations/shopify/import`) : null,
     woocommerce && woocommerce.status !== 'disconnected' ? apiFetch(`/api/v1/workspaces/${workspaceId}/integrations/woocommerce/import`) : null,
     // Settings are owner/admin-only on the backend, same as the controls that use them.
     websiteTrackingLive && canManage ? (apiFetch(`/api/v1/workspaces/${workspaceId}/website-tracking/settings`) as Promise<WebsiteTrackingSettings>) : null,
     woocommerceLive && canManage
       ? (apiFetch(`/api/v1/workspaces/${workspaceId}/integrations/woocommerce/webhook-setup`) as Promise<WooCommerceWebhookSettings>)
+      : null,
+    // A pixel-status failure must never take the page down; the card simply stays hidden.
+    shopifyLive && canManage
+      ? (apiFetch(`/api/v1/workspaces/${workspaceId}/website-tracking/pixel`) as Promise<ShopifyPixelState>).catch(() => null)
       : null,
   ]);
 
@@ -213,6 +220,7 @@ export default async function IntegrationsPage(props: {
           latestImport={shopifyImport}
           canManage={canManage}
           connect={<ShopifyConnect workspaceId={workspaceId} />}
+          setup={shopifyPixel && <ShopifyPixelSetup workspaceId={workspaceId} state={shopifyPixel} />}
         />
 
         <ProviderCard

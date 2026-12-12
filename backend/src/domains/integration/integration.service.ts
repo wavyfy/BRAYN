@@ -372,7 +372,8 @@ export class IntegrationService {
       try {
         const [reconnected] = await this.database.client
           .update(integrations)
-          .set({ status: 'connected', lastSyncError: null })
+          // website_tracking: a reconnect always starts from empty credentials, whatever a stale write left behind.
+          .set({ status: 'connected', lastSyncError: null, ...(provider === 'website_tracking' ? { credentials: null } : {}) })
           .where(eq(integrations.id, existing.id))
           .returning(integrationPublicColumns);
 
@@ -616,6 +617,26 @@ export class IntegrationService {
     });
   }
 
+  /**
+   * Pixel events stored before order ids were dropped from the payload carry the order id (numeric, or a
+   * `gid://shopify/Order/<n>` form). Erased orders take those events with them; new events never hold an order id.
+   */
+  private async deleteShopifyPixelEventsForOrders(tx: NodePgDatabase, workspaceId: string, orderExternalIds: string[]): Promise<void> {
+    if (orderExternalIds.length === 0) {
+      return;
+    }
+    await tx.delete(websiteEvents).where(
+      and(
+        eq(websiteEvents.workspaceId, workspaceId),
+        sql`${websiteEvents.payload}->>'source' = 'shopify_pixel'`,
+        sql`regexp_replace(${websiteEvents.payload}->>'orderId', '^.*/', '') in (${sql.join(
+          orderExternalIds.map((id) => sql`${id}`),
+          sql`, `,
+        )})`,
+      ),
+    );
+  }
+
   /** Erases listed orders (by provider order id) of one integration, with their unlinked checkout signals. */
   private async deleteOrdersByExternalId(
     tx: NodePgDatabase,
@@ -626,6 +647,8 @@ export class IntegrationService {
     if (orderExternalIds.length === 0) {
       return 0;
     }
+    // Before the order lookup: the events go even when the order itself was never imported or is already gone.
+    await this.deleteShopifyPixelEventsForOrders(tx, workspaceId, orderExternalIds);
     const rows = await tx
       .select({ id: commerceOrders.id, sessionId: commerceOrders.externalCheckoutSessionId })
       .from(commerceOrders)
@@ -666,6 +689,7 @@ export class IntegrationService {
       .select({ id: commerceOrders.id, externalId: commerceOrders.externalId })
       .from(commerceOrders)
       .where(and(eq(commerceOrders.workspaceId, workspaceId), eq(commerceOrders.customerId, commerceCustomerId)));
+    await this.deleteShopifyPixelEventsForOrders(tx, workspaceId, orderRows.map((row) => row.externalId));
     await this.deleteOrderRows(
       tx,
       workspaceId,
@@ -729,6 +753,12 @@ export class IntegrationService {
       await lockCatalogForErasure(tx, integration.id);
 
       await this.purgeIntegrationCommerceData(tx, integration.workspaceId, integration.id);
+
+      // The shop is gone: every event its public-token pixel stored for this workspace goes too (pseudonymous visitor and
+      // session rows stay; they hold no store or person identifier).
+      if (integration.provider === 'shopify') {
+        await tx.delete(websiteEvents).where(and(eq(websiteEvents.workspaceId, integration.workspaceId), sql`${websiteEvents.payload}->>'source' = 'shopify_pixel'`));
+      }
 
       // Catalog data — integration-scoped, not customer-scoped, so out of purgeIntegrationCommerceData's remit.
       await tx
@@ -1192,6 +1222,43 @@ export class IntegrationService {
       .where(and(eq(integrations.workspaceId, workspaceId), eq(integrations.provider, 'shopify')))
       .returning({ id: integrations.id });
     return Boolean(row);
+  }
+
+  /**
+   * Atomic read-modify-write of the `website_tracking` credential blob. Several writers touch it (write-key and
+   * identity-secret rotation, pixel activation/deactivation, revocation on disconnect/uninstall); each used to read it,
+   * wait (a Shopify call, a round trip) and then replace the WHOLE blob, so a concurrent writer's change — including a
+   * revocation — could be silently undone. The integration row is locked (`FOR UPDATE`) for the read, `mutate` and the
+   * write, so writers are serialized and every one starts from the current state. `mutate` returns the next credentials,
+   * or null to leave them as they are. Never hold the lock across a provider call: do that first, then mutate.
+   * Refuses a disconnected integration unless `allowDisconnected` (cleanup only). Returns whether anything was written.
+   */
+  async updateWebsiteTrackingCredentials(
+    workspaceId: string,
+    mutate: (current: Record<string, string>, status: string) => Record<string, string> | null,
+    options: { allowDisconnected?: boolean } = {},
+  ): Promise<boolean> {
+    return this.database.transaction(async (tx) => {
+      const [row] = await tx
+        .select()
+        .from(integrations)
+        .where(and(eq(integrations.workspaceId, workspaceId), eq(integrations.provider, 'website_tracking')))
+        .limit(1)
+        .for('update');
+      if (!row) {
+        throw new NotFoundError('This workspace has no connection for that provider.');
+      }
+      // A disconnected integration holds no credentials; writing any would let stale tokens come back on reconnection.
+      // Only cleanup (revocation, releasing a lease) is allowed on it.
+      if (row.status === 'disconnected' && !options.allowDisconnected) {
+        throw new ConflictError('Website tracking is disconnected. Reconnect it first.');
+      }
+      const current = row.credentials ? (JSON.parse(decryptCredential(row.credentials, this.resolveEncryptionKey())) as Record<string, string>) : {};
+      const next = mutate(current, row.status);
+      if (next === null) return false;
+      await tx.update(integrations).set(this.credentialColumns(next)).where(eq(integrations.id, row.id));
+      return true;
+    });
   }
 
   async getCredentials(workspaceId: string, provider: IntegrationProvider): Promise<Record<string, string> | null> {

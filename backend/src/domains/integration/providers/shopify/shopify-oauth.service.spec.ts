@@ -1,6 +1,7 @@
 import { createHmac } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ConfigService } from '@nestjs/config';
+import type { ShopifyPixelService } from './shopify-pixel.service';
 import { ShopifyOAuthService, decodeShopifyCallbackQuery } from './shopify-oauth.service';
 import { ValidationError } from '../../../../common/errors/app-error';
 import type { Env } from '../../../../config/env.schema';
@@ -12,6 +13,9 @@ const VALID_KEY = 'a'.repeat(64);
 const CLIENT_ID = 'test-client-id';
 const CLIENT_SECRET = 'test-client-secret';
 const SHOP = 'test-store.myshopify.com';
+
+/** First-install pixel provisioning is exercised in shopify-pixel.service.spec; here it is a no-op. */
+const makePixel = () => ({ isEnabled: () => false, autoProvisionAfterInstall: vi.fn(async () => undefined) }) as unknown as ShopifyPixelService;
 
 function makeConfig(overrides: Partial<Env> = {}): ConfigService<Env, true> {
   const env: Partial<Env> = {
@@ -85,7 +89,7 @@ describe('ShopifyOAuthService', () => {
 
   describe('buildAuthorizeUrl()', () => {
     it('builds an authorize URL with the exact required scopes, redirect_uri, and an opaque state, plus a session-binding cookie value', () => {
-      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), makeAdapter(), makeLogger());
+      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), makeAdapter(), makeLogger(), makePixel());
 
       const result = service.buildAuthorizeUrl('ws_1', SHOP);
       const url = new URL(result.authorizeUrl);
@@ -100,7 +104,7 @@ describe('ShopifyOAuthService', () => {
     });
 
     it('rejects a malformed shop domain without building a URL', () => {
-      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), makeAdapter(), makeLogger());
+      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), makeAdapter(), makeLogger(), makePixel());
 
       expect(() => service.buildAuthorizeUrl('ws_1', 'not-a-shop-domain')).toThrow(ValidationError);
     });
@@ -145,7 +149,7 @@ describe('ShopifyOAuthService', () => {
     }
 
     it('redirects to a generic error when state is missing or undecryptable', async () => {
-      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), makeAdapter(), makeLogger());
+      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), makeAdapter(), makeLogger(), makePixel());
       const { query, rawQuery } = signedQuery({ state: 'garbage' });
 
       const redirect = await service.handleCallback(query, 'irrelevant', rawQuery);
@@ -154,7 +158,7 @@ describe('ShopifyOAuthService', () => {
     });
 
     it('redirects with reason=session_mismatch when the binding cookie is missing', async () => {
-      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), makeAdapter(), makeLogger());
+      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), makeAdapter(), makeLogger(), makePixel());
       const { state } = start(service);
       const { query, rawQuery } = signedQuery({ state });
 
@@ -164,7 +168,7 @@ describe('ShopifyOAuthService', () => {
     });
 
     it('redirects with reason=session_mismatch when the binding cookie does not match the state that was issued', async () => {
-      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), makeAdapter(), makeLogger());
+      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), makeAdapter(), makeLogger(), makePixel());
       const { state } = start(service);
       const { query, rawQuery } = signedQuery({ state });
 
@@ -178,7 +182,7 @@ describe('ShopifyOAuthService', () => {
       // valid state+cookie for their own workspace, then drops the state
       // into a link a victim clicks — the victim's browser never received
       // the attacker's cookie, so the flow must fail closed.
-      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), makeAdapter(), makeLogger());
+      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), makeAdapter(), makeLogger(), makePixel());
       const attackerFlow = start(service, 'attacker-ws');
       const victimBrowserCookie = 'victim-never-had-this-cookie';
       const { query, rawQuery } = signedQuery({ state: attackerFlow.state });
@@ -189,7 +193,7 @@ describe('ShopifyOAuthService', () => {
     });
 
     it('redirects with reason=invalid_shop when shop fails the domain pattern', async () => {
-      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), makeAdapter(), makeLogger());
+      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), makeAdapter(), makeLogger(), makePixel());
 
       const redirect = await startThenCallback(service, { shop: 'evil.example.com' });
 
@@ -198,7 +202,7 @@ describe('ShopifyOAuthService', () => {
 
     it('redirects with reason=invalid_signature when the hmac does not match, and logs only the workspaceId', async () => {
       const logger = makeLogger();
-      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), makeAdapter(), logger);
+      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), makeAdapter(), logger, makePixel());
       const { state, cookieValue } = start(service);
       const query = { code: 'auth-code', shop: SHOP, state, hmac: 'deadbeef', timestamp: '1700000000' };
 
@@ -212,7 +216,7 @@ describe('ShopifyOAuthService', () => {
 
     it('never logs the actual hmac/code/state/shop/timestamp/host values or the raw query on HMAC failure', async () => {
       const logger = makeLogger();
-      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), makeAdapter(), logger);
+      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), makeAdapter(), logger, makePixel());
       const { state, cookieValue } = start(service);
       const query = { code: 'super-secret-auth-code', shop: SHOP, state, hmac: 'deadbeef', timestamp: '1700000000', host: 'admin+store' };
       const rawQuery = toRawQueryString(query);
@@ -234,7 +238,7 @@ describe('ShopifyOAuthService', () => {
         makeConfig({ SHOPIFY_APP_CLIENT_SECRET: undefined }),
         makeIntegrationService(),
         makeAdapter(),
-        makeLogger(),
+        makeLogger(), makePixel()
       );
       const { state, cookieValue } = start(service);
       const query = { code: 'auth-code', shop: SHOP, state, hmac: 'deadbeef' };
@@ -245,7 +249,7 @@ describe('ShopifyOAuthService', () => {
     });
 
     it('redirects with reason=invalid_signature when the raw query has malformed percent-encoding, instead of throwing', async () => {
-      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), makeAdapter(), makeLogger());
+      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), makeAdapter(), makeLogger(), makePixel());
       const { state, cookieValue } = start(service);
       const { query } = signedQuery({ state });
       // A lone '%' is not valid percent-encoding — decodeURIComponent throws on this.
@@ -258,7 +262,7 @@ describe('ShopifyOAuthService', () => {
 
     it('succeeds when a callback value (e.g. host) contains a literal unencoded "+" — Fastify\'s form-decoding must not corrupt it before HMAC verification', async () => {
       vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ access_token: 'shpat_new' }), { status: 200 })));
-      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), makeAdapter(), makeLogger());
+      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), makeAdapter(), makeLogger(), makePixel());
       const { state, cookieValue } = start(service);
       // host is base64 and can legitimately contain '+' — build the raw query with a literal, unencoded '+'.
       const host = 'YWRtaW4rc3RvcmU='; // arbitrary base64-shaped value containing '+'
@@ -276,7 +280,7 @@ describe('ShopifyOAuthService', () => {
 
     it('canonicalizes a value containing "/", "+", "=", and a percent-encoded character the same way Shopify\'s official library does (URLSearchParams, not naive concatenation)', async () => {
       vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ access_token: 'shpat_new' }), { status: 200 })));
-      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), makeAdapter(), makeLogger());
+      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), makeAdapter(), makeLogger(), makePixel());
       const { state, cookieValue } = start(service);
       // A realistic base64-with-padding value: '/', '+', and '=' all present, plus one already-percent-encoded byte in the raw query.
       const host = 'a/b+c=d%20e';
@@ -300,7 +304,7 @@ describe('ShopifyOAuthService', () => {
 
     it('excludes both "hmac" and "signature" from the signed message, matching Shopify\'s official library', async () => {
       vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ access_token: 'shpat_new' }), { status: 200 })));
-      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), makeAdapter(), makeLogger());
+      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), makeAdapter(), makeLogger(), makePixel());
       const { state, cookieValue } = start(service);
       const base = { code: 'auth-code', shop: SHOP, timestamp: '1700000000', state };
       const hmac = createHmac('sha256', CLIENT_SECRET).update(shopifyCanonicalMessage(base)).digest('hex');
@@ -315,7 +319,7 @@ describe('ShopifyOAuthService', () => {
     });
 
     it('redirects with reason=missing_code when Shopify omits the authorization code', async () => {
-      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), makeAdapter(), makeLogger());
+      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), makeAdapter(), makeLogger(), makePixel());
 
       const redirect = await startThenCallback(service, { code: undefined });
 
@@ -324,7 +328,7 @@ describe('ShopifyOAuthService', () => {
 
     it('redirects with reason=token_exchange_failed when Shopify rejects the code', async () => {
       vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 401 })));
-      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), makeAdapter(), makeLogger());
+      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), makeAdapter(), makeLogger(), makePixel());
 
       const redirect = await startThenCallback(service);
 
@@ -334,7 +338,7 @@ describe('ShopifyOAuthService', () => {
     it('redirects with reason=verification_failed when the exchanged token does not verify', async () => {
       vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ access_token: 'shpat_new' }), { status: 200 })));
       const adapter = makeAdapter({ verifyConnection: vi.fn(async () => false) });
-      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), adapter, makeLogger());
+      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), adapter, makeLogger(), makePixel());
 
       const redirect = await startThenCallback(service);
 
@@ -355,7 +359,7 @@ describe('ShopifyOAuthService', () => {
           },
         ),
       });
-      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), adapter, logger);
+      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), adapter, logger, makePixel());
 
       await startThenCallback(service);
 
@@ -382,7 +386,7 @@ describe('ShopifyOAuthService', () => {
       );
       const logger = makeLogger();
       const adapter = makeAdapter({ verifyConnection: vi.fn(async () => false) });
-      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), adapter, logger);
+      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), adapter, logger, makePixel());
 
       await startThenCallback(service);
 
@@ -400,7 +404,7 @@ describe('ShopifyOAuthService', () => {
       vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ access_token: 'shpat_new' }), { status: 200 })));
       const logger = makeLogger();
       const adapter = makeAdapter({ verifyConnection: vi.fn(async () => Promise.reject(new Error('boom'))) });
-      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), adapter, logger);
+      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), adapter, logger, makePixel());
 
       await startThenCallback(service);
 
@@ -415,7 +419,7 @@ describe('ShopifyOAuthService', () => {
     it('stores the credentials through IntegrationService and redirects to connected on success', async () => {
       vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ access_token: 'shpat_new' }), { status: 200 })));
       const integrationService = makeIntegrationService();
-      const service = new ShopifyOAuthService(makeConfig(), integrationService, makeAdapter(), makeLogger());
+      const service = new ShopifyOAuthService(makeConfig(), integrationService, makeAdapter(), makeLogger(), makePixel());
 
       const redirect = await startThenCallback(service);
 
@@ -435,7 +439,7 @@ describe('ShopifyOAuthService', () => {
         vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ access_token: 'shpat_new' }), { status: 200 })));
         const integrationService = makeIntegrationService();
         const adapter = makeAdapter();
-        const service = new ShopifyOAuthService(makeConfig(), integrationService, adapter, makeLogger());
+        const service = new ShopifyOAuthService(makeConfig(), integrationService, adapter, makeLogger(), makePixel());
 
         await startThenCallback(service);
 
@@ -469,7 +473,7 @@ describe('ShopifyOAuthService', () => {
             throw new Error('Shopify refused webhook subscriptions: orders/create (Access denied)');
           }),
         });
-        const service = new ShopifyOAuthService(makeConfig(), integrationService, adapter, makeLogger());
+        const service = new ShopifyOAuthService(makeConfig(), integrationService, adapter, makeLogger(), makePixel());
 
         const redirect = await startThenCallback(service);
 
@@ -493,7 +497,7 @@ describe('ShopifyOAuthService', () => {
             throw new Error('boom');
           }),
         });
-        const service = new ShopifyOAuthService(makeConfig(), integrationService, adapter, makeLogger());
+        const service = new ShopifyOAuthService(makeConfig(), integrationService, adapter, makeLogger(), makePixel());
 
         await expect(startThenCallback(service)).resolves.toContain('reason=webhook_registration_failed');
       });
@@ -502,7 +506,7 @@ describe('ShopifyOAuthService', () => {
         vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ access_token: 'shpat_new' }), { status: 200 })));
         const adapter = makeAdapter();
         const integrationService = makeIntegrationService();
-        const service = new ShopifyOAuthService(makeConfig(), integrationService, adapter, makeLogger());
+        const service = new ShopifyOAuthService(makeConfig(), integrationService, adapter, makeLogger(), makePixel());
 
         await startThenCallback(service);
         const redirect = await startThenCallback(service);
@@ -515,7 +519,7 @@ describe('ShopifyOAuthService', () => {
     it('refuses a different store for an existing connection (data of two stores never mixed): no credentials stored, explicit reason', async () => {
       vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ access_token: 'shpat_other' }), { status: 200 })));
       const integrationService = makeIntegrationService({ prepareStoreConnection: vi.fn(async () => 'different_store' as const) });
-      const service = new ShopifyOAuthService(makeConfig(), integrationService, makeAdapter(), makeLogger());
+      const service = new ShopifyOAuthService(makeConfig(), integrationService, makeAdapter(), makeLogger(), makePixel());
 
       const redirect = await startThenCallback(service);
 
@@ -528,7 +532,7 @@ describe('ShopifyOAuthService', () => {
       vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ access_token: 'shpat_x' }), { status: 200 })));
       const integrationService = makeIntegrationService({ prepareStoreConnection: vi.fn(async () => 'owned_elsewhere' as const) });
       const adapter = makeAdapter();
-      const service = new ShopifyOAuthService(makeConfig(), integrationService, adapter, makeLogger());
+      const service = new ShopifyOAuthService(makeConfig(), integrationService, adapter, makeLogger(), makePixel());
 
       const redirect = await startThenCallback(service);
 
@@ -541,7 +545,7 @@ describe('ShopifyOAuthService', () => {
       vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ access_token: 'shpat_x' }), { status: 200 })));
       const integrationService = makeIntegrationService({ connectStore: vi.fn(async () => 'owned_elsewhere' as const) });
       const adapter = makeAdapter();
-      const service = new ShopifyOAuthService(makeConfig(), integrationService, adapter, makeLogger());
+      const service = new ShopifyOAuthService(makeConfig(), integrationService, adapter, makeLogger(), makePixel());
 
       const redirect = await startThenCallback(service);
 
@@ -557,7 +561,7 @@ describe('ShopifyOAuthService', () => {
           throw new Error('Shopify returned no recognizable shop identity.');
         }),
       });
-      const service = new ShopifyOAuthService(makeConfig(), integrationService, adapter, makeLogger());
+      const service = new ShopifyOAuthService(makeConfig(), integrationService, adapter, makeLogger(), makePixel());
 
       expect(await startThenCallback(service)).toBe('http://localhost:3000/workspace/ws_1/integrations?shopify=error&reason=verification_failed');
       expect(integrationService.connectStore).not.toHaveBeenCalled();
@@ -571,7 +575,7 @@ describe('ShopifyOAuthService', () => {
         }),
       });
       const adapter = makeAdapter();
-      const service = new ShopifyOAuthService(makeConfig(), integrationService, adapter, makeLogger());
+      const service = new ShopifyOAuthService(makeConfig(), integrationService, adapter, makeLogger(), makePixel());
 
       expect(await startThenCallback(service)).toBe('http://localhost:3000/workspace/ws_1/integrations?shopify=error');
       expect(adapter.ensureWebhookSubscriptions).not.toHaveBeenCalled();
@@ -580,7 +584,7 @@ describe('ShopifyOAuthService', () => {
     it('still stores fresh credentials when the workspace is already connected (re-authorization)', async () => {
       vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ access_token: 'shpat_rotated' }), { status: 200 })));
       const integrationService = makeIntegrationService();
-      const service = new ShopifyOAuthService(makeConfig(), integrationService, makeAdapter(), makeLogger());
+      const service = new ShopifyOAuthService(makeConfig(), integrationService, makeAdapter(), makeLogger(), makePixel());
 
       const redirect = await startThenCallback(service);
 
@@ -597,7 +601,7 @@ describe('ShopifyOAuthService', () => {
         async () => new Response(JSON.stringify({ access_token: 'shpat_new' }), { status: 200 }),
       );
       vi.stubGlobal('fetch', fetchMock);
-      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), makeAdapter(), makeLogger());
+      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), makeAdapter(), makeLogger(), makePixel());
 
       await startThenCallback(service);
 
@@ -629,7 +633,7 @@ describe('ShopifyOAuthService', () => {
         ),
       );
       const integrationService = makeIntegrationService();
-      const service = new ShopifyOAuthService(makeConfig(), integrationService, makeAdapter(), makeLogger());
+      const service = new ShopifyOAuthService(makeConfig(), integrationService, makeAdapter(), makeLogger(), makePixel());
 
       await startThenCallback(service);
 
@@ -644,7 +648,7 @@ describe('ShopifyOAuthService', () => {
     });
 
     it('redirects with reason=expired when state is older than the allowed window', async () => {
-      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), makeAdapter(), makeLogger());
+      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), makeAdapter(), makeLogger(), makePixel());
       vi.spyOn(Date, 'now').mockReturnValueOnce(1_000_000_000_000);
       const { state, cookieValue } = start(service);
       vi.spyOn(Date, 'now').mockReturnValue(1_000_000_000_000 + 11 * 60 * 1000);
@@ -658,7 +662,7 @@ describe('ShopifyOAuthService', () => {
 
   describe('connectViaClientCredentials()', () => {
     it('rejects a malformed shop domain', async () => {
-      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), makeAdapter(), makeLogger());
+      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), makeAdapter(), makeLogger(), makePixel());
 
       await expect(service.connectViaClientCredentials('ws_1', 'not-a-shop-domain')).rejects.toThrow(ValidationError);
     });
@@ -668,7 +672,7 @@ describe('ShopifyOAuthService', () => {
         makeConfig({ SHOPIFY_APP_CLIENT_ID: undefined }),
         makeIntegrationService(),
         makeAdapter(),
-        makeLogger(),
+        makeLogger(), makePixel()
       );
 
       await expect(service.connectViaClientCredentials('ws_1', SHOP)).rejects.toThrow('Shopify OAuth is not configured.');
@@ -679,7 +683,7 @@ describe('ShopifyOAuthService', () => {
       vi.stubGlobal('fetch', fetchMock);
       const integrationService = makeIntegrationService();
       const adapter = makeAdapter();
-      const service = new ShopifyOAuthService(makeConfig(), integrationService, adapter, makeLogger());
+      const service = new ShopifyOAuthService(makeConfig(), integrationService, adapter, makeLogger(), makePixel());
       const before = Date.now();
 
       await service.connectViaClientCredentials('ws_1', SHOP);
@@ -701,7 +705,7 @@ describe('ShopifyOAuthService', () => {
     it('still stores fresh credentials when the workspace is already connected (re-running for the same store)', async () => {
       vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ access_token: 'shpca_rotated', expires_in: 86399 }), { status: 200 })));
       const integrationService = makeIntegrationService();
-      const service = new ShopifyOAuthService(makeConfig(), integrationService, makeAdapter(), makeLogger());
+      const service = new ShopifyOAuthService(makeConfig(), integrationService, makeAdapter(), makeLogger(), makePixel());
 
       await service.connectViaClientCredentials('ws_1', SHOP);
 
@@ -721,7 +725,7 @@ describe('ShopifyOAuthService', () => {
         { connectStore: vi.fn(async () => 'owned_elsewhere' as const) },
       ]) {
         const adapter = makeAdapter();
-        const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(overrides), adapter, makeLogger());
+        const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(overrides), adapter, makeLogger(), makePixel());
         await expect(service.connectViaClientCredentials('ws_1', SHOP)).rejects.toThrow(STORE_OWNED_ELSEWHERE_MESSAGE);
         expect(adapter.ensureWebhookSubscriptions).not.toHaveBeenCalled();
       }
@@ -729,7 +733,7 @@ describe('ShopifyOAuthService', () => {
 
     it('throws when Shopify rejects the client-credentials request', async () => {
       vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 401 })));
-      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), makeAdapter(), makeLogger());
+      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), makeAdapter(), makeLogger(), makePixel());
 
       await expect(service.connectViaClientCredentials('ws_1', SHOP)).rejects.toThrow('Shopify rejected the client credentials request.');
     });
@@ -737,7 +741,7 @@ describe('ShopifyOAuthService', () => {
     it('throws when the minted token fails post-exchange verification', async () => {
       vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ access_token: 'shpca_new', expires_in: 86399 }), { status: 200 })));
       const adapter = makeAdapter({ verifyConnection: vi.fn(async () => false) });
-      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), adapter, makeLogger());
+      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), adapter, makeLogger(), makePixel());
 
       await expect(service.connectViaClientCredentials('ws_1', SHOP)).rejects.toThrow('Could not verify the client-credentials token with Shopify.');
     });
@@ -745,7 +749,7 @@ describe('ShopifyOAuthService', () => {
     it('ensures webhook subscriptions after storing the client-credentials token', async () => {
       vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ access_token: 'shpca_new', expires_in: 86399 }), { status: 200 })));
       const adapter = makeAdapter();
-      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), adapter, makeLogger());
+      const service = new ShopifyOAuthService(makeConfig(), makeIntegrationService(), adapter, makeLogger(), makePixel());
 
       await service.connectViaClientCredentials('ws_1', SHOP);
 
@@ -760,7 +764,7 @@ describe('ShopifyOAuthService', () => {
           throw new Error('Access denied');
         }),
       });
-      const service = new ShopifyOAuthService(makeConfig(), integrationService, adapter, makeLogger());
+      const service = new ShopifyOAuthService(makeConfig(), integrationService, adapter, makeLogger(), makePixel());
 
       await expect(service.connectViaClientCredentials('ws_1', SHOP)).rejects.toThrow('webhook subscriptions could not be registered');
       expect(integrationService.setSetupError).toHaveBeenCalledWith('ws_1', 'shopify', 'Webhook registration failed: Access denied');
