@@ -12,11 +12,12 @@ const statusBadge: Record<SubscriptionStatus, { tone: BadgeTone; label: string }
 const term = 'text-[11px] font-medium uppercase tracking-[0.06em] text-muted-foreground';
 
 /** Read-only. No checkout, upgrade or cancel control exists until there is a billing backend to act on it. */
-export function BillingOverview({ view, canManage }: { view: BillingView; canManage: boolean }) {
-  if (!canManage) {
+/** `view` is null for everyone but the owner: the page never loads billing details for them. */
+export function BillingOverview({ view }: { view: BillingView | null }) {
+  if (!view) {
     return (
       <Card className="px-5 py-4">
-        <p className="text-[13px] text-muted-foreground">Only owners and admins can see plan and billing details.</p>
+        <p className="text-[13px] text-muted-foreground">Only the workspace owner can see and manage plan and billing details.</p>
       </Card>
     );
   }

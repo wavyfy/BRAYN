@@ -23,4 +23,14 @@ describe('billing flag and view', () => {
     vi.stubEnv('BRAYN_BILLING_DEMO', 'unavailable');
     expect(loadBillingView()).toEqual({ state: 'unavailable' });
   });
+
+  it('ignores the demo variable in any built deployment', () => {
+    for (const env of ['production', 'staging', '']) {
+      vi.stubEnv('NODE_ENV', env);
+      for (const value of ['active', 'past_due', 'inactive', 'unavailable']) {
+        vi.stubEnv('BRAYN_BILLING_DEMO', value);
+        expect(loadBillingView()).toEqual({ state: 'not_configured' });
+      }
+    }
+  });
 });

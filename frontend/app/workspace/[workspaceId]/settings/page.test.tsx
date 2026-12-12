@@ -79,6 +79,16 @@ describe('SettingsPage', () => {
     vi.unstubAllEnvs();
   });
 
+  it.each(['admin', 'marketing', 'support', 'analyst'])('withholds billing details from %s, even with demo data on', async (role) => {
+    vi.stubEnv('BRAYN_BILLING_UI', 'true');
+    vi.stubEnv('BRAYN_BILLING_DEMO', 'active');
+    render(await load(role));
+    expect(screen.getByText(/Only the workspace owner/)).toBeTruthy();
+    expect(screen.queryByText('Current plan')).toBeNull();
+    expect(screen.queryByText(/Demo plan/)).toBeNull();
+    vi.unstubAllEnvs();
+  });
+
   it('shows an inline error when the API refuses (not a member)', async () => {
     apiFetch.mockRejectedValue(
       new ApiError(403, 'FORBIDDEN', 'You do not have access to this workspace.'),
