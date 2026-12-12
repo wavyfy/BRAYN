@@ -18,10 +18,14 @@ Where `EntitlementService` will be called once plans exist. **None of these call
 
 ## Integrations (`integrations`)
 
-- `domains/integration/integration.service.ts`, `connect` (`POST :workspaceId/integrations`).
-- Same file, `connectStore` (Shopify OAuth callback, via `providers/shopify/shopify-oauth.service.ts`).
+Check plan eligibility where a connection is **started**. Refusing at the Shopify OAuth callback is too late: Shopify has already installed the app and issued a token, leaving a store installed but never connected.
+
+- Shopify OAuth: before the redirect. `providers/shopify/shopify-oauth.controller.ts`, `mintHandoffToken` (so the UI can show the refusal) and `start`, ahead of `buildAuthorizeUrl`.
+- Shopify client credentials: top of `providers/shopify/shopify-oauth.service.ts`, `connectViaClientCredentials`, before the token exchange.
+- Other providers: `domains/integration/integration.service.ts`, `connect` (`POST :workspaceId/integrations`) and `connectCredentials`, before anything is verified or stored.
+- **Not** in `handleCallback` or `connectStore`: the callback completes what was allowed to start. Two connections started at the same moment can therefore both finish; report that overshoot rather than refuse it.
 - Only a new or re-activated connection counts. Re-authorising a connected store and refreshing credentials must pass.
-- Count: connected `integrations` rows for the workspace.
+- Count: `integrations` rows for the workspace whose status is not `disconnected` (`syncing` and `error` still occupy a slot). Recovering from `error` to `connected` is not a new connection and must not be blocked.
 
 ## Customers (`customers`)
 
@@ -33,7 +37,9 @@ Where `EntitlementService` will be called once plans exist. **None of these call
 
 - `domains/ai-agents/merchant-business-analyst.service.ts`, `ask`.
 - `domains/customer-intelligence/customer-summary.service.ts`, `generate`.
-- `domains/ai-agents/agent-shared.ts`, the other `aiGateway.generate` caller: any agent added on it needs the same check.
+- `domains/ai-agents/sales-agent.service.ts`, `SalesAgentService.respond`.
+- `domains/ai-agents/support-agent.service.ts`, `SupportAgentService.respond`.
+- Both agents reach the gateway through `agent-shared.ts`, `runAgentTurn`. Neither has a caller today; they need the check before one is added, as does any new agent.
 - One user request counts once, even when tool rounds call the gateway several times. `domains/ai/ai-gateway.service.ts` has no workspace id, so it is not the place.
 - Needs a per-period counter table (not created).
 
