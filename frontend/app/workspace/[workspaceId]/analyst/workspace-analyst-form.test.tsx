@@ -70,7 +70,7 @@ describe('WorkspaceAnalystForm', () => {
   });
 
   it('says what it answers from, that it hides customer details and never totals currency-less amounts', () => {
-    render(<WorkspaceAnalystForm workspaceId="ws_1" />);
+    render(<WorkspaceAnalystForm workspaceId="ws_1" uploads />);
     expect(screen.getByText(/knowledge entries, policies, uploaded documents and workspace counts/)).toBeTruthy();
     expect(screen.getByText(/does not see individual customer details/)).toBeTruthy();
     expect(screen.getByText(/does not total order amounts/)).toBeTruthy();
@@ -98,5 +98,20 @@ describe('WorkspaceAnalystForm', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
     expect(await screen.findByText('Second time works.')).toBeTruthy();
     expect(askMerchantBusinessAnalyst).toHaveBeenNthCalledWith(2, 'ws_1', 'Shipping policy?');
+  });
+
+  it('chat behaviour: Enter sends, Shift+Enter does not, and New chat clears the transcript', async () => {
+    askMerchantBusinessAnalyst.mockResolvedValueOnce({ answer: 'Sent with Enter.' });
+    render(<WorkspaceAnalystForm workspaceId="ws_1" />);
+    const box = screen.getByLabelText('Your question');
+    fireEvent.change(box, { target: { value: 'Line one' } });
+    fireEvent.keyDown(box, { key: 'Enter', shiftKey: true });
+    expect(askMerchantBusinessAnalyst).not.toHaveBeenCalled();
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(await screen.findByText('Sent with Enter.')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
+    expect(screen.queryByText('Sent with Enter.')).toBeNull();
+    expect(screen.getByText('What would you like to know?')).toBeTruthy();
   });
 });

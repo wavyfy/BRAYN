@@ -49,6 +49,7 @@ export function UploadDocumentForm({ workspaceId }: { workspaceId: string }) {
         setError(null);
         setNotice(null);
         if (!file) return setError('Choose a file to upload.');
+        if (!ACCEPTED_EXTENSIONS.split(',').some((ext) => file.name.toLowerCase().endsWith(ext))) return setError('Choose a PDF, DOCX, TXT or Markdown file.');
         if (file.size > MAX_BYTES) return setError('The file is larger than the 10 MB limit.');
         setPending(true);
         try {
