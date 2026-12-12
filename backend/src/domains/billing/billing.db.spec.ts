@@ -42,6 +42,8 @@ const remote = new Map<string, { id: string; status: string; current_end: number
 const calls: string[] = [];
 /** Subscriptions whose payment lands in the instant before they are cancelled. */
 const paidOnCancel = new Set<string>();
+/** Payment attempts on each subscription's first invoice. */
+const orderPayments = new Map<string, { id: string; status: string; amount: number }[]>();
 /** Each entry delays one subscription fetch until it resolves. */
 const stalls: (() => Promise<unknown>)[] = [];
 const razorpayFetch = vi.fn(async (url: string, init: { method: string; body?: string }) => {
@@ -56,13 +58,18 @@ const razorpayFetch = vi.fn(async (url: string, init: { method: string; body?: s
     remote.set(id, row);
     return reply(row);
   }
+  if (path.startsWith('/orders/')) return reply({ items: orderPayments.get(path.split('/')[2]!.slice(6)) ?? [] });
   if (path.startsWith('/invoices')) {
-    const mine = { id: 'inv_1', subscription_id: path.split('=')[1], status: 'paid', amount: 1000, paid_at: 1_800_000_000 };
+    const sub = path.split('=')[1]!;
+    const mine = { id: 'inv_1', subscription_id: sub, order_id: `order_${sub}`, status: 'paid', amount: 1000, paid_at: 1_800_000_000 };
     return reply({ items: [mine, { ...mine, id: 'inv_other', subscription_id: 'sub_someone_else' }] });
   }
   const [, , id, action] = path.split('/');
   const row = remote.get(id!)!;
-  if (action === 'cancel' && paidOnCancel.has(id!)) return reply(Object.assign(row, { status: 'cancelled', paid_count: 1 }));
+  if (action === 'cancel' && paidOnCancel.has(id!)) {
+    orderPayments.set(id!, [{ id: `pay_${id}`, status: 'captured', amount: 1000 }]);
+    return reply(Object.assign(row, { status: 'cancelled', paid_count: 1 }));
+  }
   const stall = stalls.shift();
   if (stall && init.method === 'GET') {
     // What Razorpay would have said when the request arrived, delivered late.
@@ -333,6 +340,7 @@ describe('Billing (HTTP, real guard and database, stubbed Razorpay)', { timeout:
     const granted = await coupon([w.id]);
     expect((await billing(w, 'POST', '/redeem', { code: granted.code })).statusCode).toBe(204);
     Object.assign(remote.get(id)!, { status: 'cancelled', paid_count: 1 });
+    orderPayments.set(id, [{ id: `pay_${id}`, status: 'captured', amount: 1000 }]);
     expect((await webhook(id, 'subscription.charged')()).statusCode).toBe(200);
     const audit = await db.client.select().from(billingAuditLog).where(eq(billingAuditLog.workspaceId, w.id));
     expect(audit.map((row) => row.action)).toContain('payment_without_access');
@@ -346,6 +354,32 @@ describe('Billing (HTTP, real guard and database, stubbed Razorpay)', { timeout:
     expect((await billing(w, 'POST', '/cancel')).statusCode).toBe(204);
     const audit = await db.client.select().from(billingAuditLog).where(eq(billingAuditLog.workspaceId, w.id));
     expect(audit.map((row) => row.action)).toContain('payment_without_access');
+  });
+
+  it('flags money held as authorised on a checkout cancelled before the payment completed, once per payment', async () => {
+    const w = await workspace();
+    await billing(w, 'POST', '/checkout', { tier: 'starter', interval: 'monthly' });
+    const id = await subscriptionId(w.id);
+    expect((await billing(w, 'POST', '/cancel')).statusCode).toBe(204);
+    const flags = async () =>
+      (await db.client.select().from(billingAuditLog).where(eq(billingAuditLog.workspaceId, w.id))).filter(
+        (row) => row.action === 'payment_without_access',
+      );
+    expect(await flags()).toHaveLength(0);
+
+    // As in Razorpay Test Mode: the bank step completes after the cancellation, leaving an uncaptured payment.
+    orderPayments.set(id, [
+      { id: `pay_failed_${id}`, status: 'failed', amount: 1000 },
+      { id: `pay_held_${id}`, status: 'authorized', amount: 1000 },
+    ]);
+    expect((await webhook(id, 'payment.authorized')()).statusCode).toBe(200);
+    expect((await webhook(id, 'subscription.cancelled')()).statusCode).toBe(200);
+    const reconciled = await call(ADMIN_SECRET, 'POST', '/internal/billing/reconcile');
+    expect(reconciled.json().flagged).toBeGreaterThanOrEqual(1);
+    expect((await flags()).map((row) => row.detail)).toEqual([
+      { providerSubscriptionId: id, paymentId: `pay_held_${id}`, status: 'authorized', amount: 1000 },
+    ]);
+    expect(await app.get(BillingService).entitledTier(w.id)).toBeNull();
   });
 
   it('gives no access for a test payment unless the deployment is marked as development', async () => {

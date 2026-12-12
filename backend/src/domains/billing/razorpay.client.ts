@@ -16,6 +16,7 @@ export type RazorpaySubscription = {
 export type RazorpayInvoice = {
   id: string;
   subscription_id?: string | null;
+  order_id?: string | null;
   status: string;
   amount: number;
   paid_at?: number | null;
@@ -77,6 +78,15 @@ export class RazorpayClient {
     const page = await this.request<{ items: RazorpayInvoice[] }>(
       'GET',
       `/invoices?subscription_id=${encodeURIComponent(subscriptionId)}`,
+    );
+    return page.items;
+  }
+
+  /** Every attempt to pay an invoice's order, including authorised payments that were never captured. */
+  async listOrderPayments(orderId: string): Promise<{ id: string; status: string; amount: number }[]> {
+    const page = await this.request<{ items: { id: string; status: string; amount: number }[] }>(
+      'GET',
+      `/orders/${encodeURIComponent(orderId)}/payments`,
     );
     return page.items;
   }
