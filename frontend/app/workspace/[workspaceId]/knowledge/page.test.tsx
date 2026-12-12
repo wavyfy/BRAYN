@@ -93,6 +93,14 @@ describe('KnowledgePage documents', () => {
     expect(uploadKnowledgeDocument).not.toHaveBeenCalled();
   });
 
+  it('rejects a file over 1 MB before uploading', async () => {
+    await renderPage(undefined, 'owner', []);
+    fireEvent.change(screen.getByLabelText('File'), { target: { files: [new File(['x'.repeat(1_000_001)], 'big.txt')] } });
+    fireEvent.submit(screen.getByLabelText('File').closest('form')!);
+    expect(await screen.findByText('The file is larger than the 1 MB limit.')).toBeTruthy();
+    expect(uploadKnowledgeDocument).not.toHaveBeenCalled();
+  });
+
   it('hides upload and delete from read-only roles', async () => {
     await renderPage(undefined, 'support', [], [doc()]);
     expect(screen.queryByLabelText('File')).toBeNull();

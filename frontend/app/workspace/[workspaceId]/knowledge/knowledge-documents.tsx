@@ -11,7 +11,8 @@ import { StatusBadge, type BadgeTone } from '@/components/ui/status-badge';
 import { formatDateTime, formatRelative } from '@/lib/format';
 
 export const ACCEPTED_EXTENSIONS = '.pdf,.docx,.txt,.md,.markdown';
-const MAX_BYTES = 10 * 1024 * 1024;
+// shortcut: stays under Next's default 1 MB server-action body limit; raise when Phase 2 decides the upload transport.
+const MAX_BYTES = 1_000_000;
 
 const FAILURE_TEXT: Record<string, string> = {
   unsupported_type: 'This file type is not supported.',
@@ -50,7 +51,7 @@ export function UploadDocumentForm({ workspaceId }: { workspaceId: string }) {
         setNotice(null);
         if (!file) return setError('Choose a file to upload.');
         if (!ACCEPTED_EXTENSIONS.split(',').some((ext) => file.name.toLowerCase().endsWith(ext))) return setError('Choose a PDF, DOCX, TXT or Markdown file.');
-        if (file.size > MAX_BYTES) return setError('The file is larger than the 10 MB limit.');
+        if (file.size > MAX_BYTES) return setError('The file is larger than the 1 MB limit.');
         setPending(true);
         try {
           const formData = new FormData();
@@ -86,7 +87,7 @@ export function UploadDocumentForm({ workspaceId }: { workspaceId: string }) {
           disabled={pending}
           className="block w-full cursor-pointer rounded-lg border border-border bg-surface text-[13px] text-foreground file:mr-3 file:cursor-pointer file:border-0 file:border-r file:border-border file:bg-subtle file:px-3 file:py-2 file:text-[13px] file:font-medium file:text-foreground hover:file:bg-accent-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus disabled:opacity-60"
         />
-        <p className="text-xs text-muted-foreground">PDF, DOCX, TXT or Markdown · up to 10 MB. Only the extracted text is kept; the file itself is not stored.</p>
+        <p className="text-xs text-muted-foreground">PDF, DOCX, TXT or Markdown · up to 1 MB. Only the extracted text is kept; the file itself is not stored.</p>
       </div>
       <Button type="submit" loading={pending}>
         {pending ? 'Processing…' : 'Upload document'}
