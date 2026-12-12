@@ -25,13 +25,12 @@ function makeSelectQueue(results: unknown[]) {
   return vi.fn(() => makeSelectChain(results[i++]));
 }
 
-/** `createdAt`/`updatedAt` default to the same Date — i.e. "just inserted", matching how upsertMany() itself distinguishes a fresh insert from an update-on-conflict. Pass them explicitly to simulate an update instead. */
-function makeOrderInsertChain(returned: { id: string; externalId: string; createdAt?: Date; updatedAt?: Date }[]) {
-  const now = new Date();
+/** Rows come back as `inserted` (the upsert's `xmax = 0`) by default; pass `inserted: false` to simulate an update on conflict. */
+function makeOrderInsertChain(returned: { id: string; externalId: string; inserted?: boolean }[]) {
   const chain: Record<string, unknown> = {
     values: vi.fn(() => chain),
     onConflictDoUpdate: vi.fn(() => chain),
-    returning: vi.fn(async () => returned.map((row) => ({ createdAt: now, updatedAt: now, ...row }))),
+    returning: vi.fn(async () => returned.map((row) => ({ inserted: true, ...row }))),
   };
   return chain;
 }
@@ -269,7 +268,7 @@ describe('OrderService', () => {
     });
 
     it('reports the canonical customer id for a genuinely new order whose customer is already identity-resolved (doc10 — "Order Placed" trigger)', async () => {
-      const orderChain = makeOrderInsertChain([{ id: 'order_1', externalId: '900' }]); // fresh insert — createdAt === updatedAt by default
+      const orderChain = makeOrderInsertChain([{ id: 'order_1', externalId: '900' }]); // fresh insert by default
       const lineItemChain = makeLineItemInsertChain();
       const insert = vi.fn().mockReturnValueOnce(orderChain).mockReturnValueOnce(lineItemChain);
       const select = makeSelectQueue([
@@ -286,10 +285,8 @@ describe('OrderService', () => {
     });
 
     it('does not report a canonical customer id when the order was updated, not newly inserted (replayed/duplicate webhook delivery)', async () => {
-      const earlier = new Date('2026-01-01T00:00:00Z');
-      const later = new Date('2026-01-02T00:00:00Z');
-      // updatedAt > createdAt — this row already existed and was updated by the ON CONFLICT branch, not freshly inserted.
-      const orderChain = makeOrderInsertChain([{ id: 'order_1', externalId: '900', createdAt: earlier, updatedAt: later }]);
+      // The row already existed and was updated by the ON CONFLICT branch.
+      const orderChain = makeOrderInsertChain([{ id: 'order_1', externalId: '900', inserted: false }]);
       const lineItemChain = makeLineItemInsertChain();
       const insert = vi.fn().mockReturnValueOnce(orderChain).mockReturnValueOnce(lineItemChain);
       const select = makeSelectQueue([[{ id: 'cust_1', externalId: '1' }], [{ id: 'variant_1', externalId: '901' }]]);
