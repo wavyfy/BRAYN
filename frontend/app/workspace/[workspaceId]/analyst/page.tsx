@@ -6,6 +6,7 @@ import { AiUnavailableNotice } from '@/components/ai-unavailable-notice';
 import { isAiAvailable } from '@/lib/ai-provider';
 import { loadAiProviderStatus } from '@/lib/ai-provider-status';
 import { byokUiEnabled } from '@/lib/byok-ui';
+import { knowledgeUploadUiEnabled } from '@/lib/knowledge-upload-ui';
 
 type Entry = { type: 'knowledge' | 'policy'; title: string };
 
@@ -48,12 +49,16 @@ export default async function AnalystPage({
       <PageHeader
         title="Ask BRAYN"
        
-        description="Merchant Business Analyst — ask questions answered from your Knowledge & Policies."
+        description={
+          knowledgeUploadUiEnabled()
+            ? 'Merchant Business Analyst — answers from your knowledge, policies, documents and workspace counts, with sources.'
+            : 'Merchant Business Analyst — ask questions answered from your Knowledge & Policies.'
+        }
       />
       <PageBody>
         <div className="mx-auto max-w-3xl">
           {!byok || isAiAvailable(aiStatus) ? (
-            <WorkspaceAnalystForm workspaceId={workspaceId} suggestions={entries ? suggestionsFrom(entries) : undefined} counts={counts} />
+            <WorkspaceAnalystForm workspaceId={workspaceId} suggestions={entries ? suggestionsFrom(entries) : undefined} counts={counts} uploads={knowledgeUploadUiEnabled()} />
           ) : (
             <AiUnavailableNotice workspaceId={workspaceId} status={aiStatus} />
           )}

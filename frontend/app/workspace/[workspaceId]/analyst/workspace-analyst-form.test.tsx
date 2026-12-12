@@ -69,10 +69,26 @@ describe('WorkspaceAnalystForm', () => {
     expect((screen.getByLabelText('Your question') as HTMLTextAreaElement).value).toBe('What is our return policy?');
   });
 
-  it('says it answers from knowledge and policies only, not customer, order or revenue data', () => {
+  it('says what it answers from, that it hides customer details and never totals currency-less amounts', () => {
+    render(<WorkspaceAnalystForm workspaceId="ws_1" uploads />);
+    expect(screen.getByText(/knowledge entries, policies, uploaded documents and workspace counts/)).toBeTruthy();
+    expect(screen.getByText(/does not see individual customer details/)).toBeTruthy();
+    expect(screen.getByText(/does not total order amounts/)).toBeTruthy();
+  });
+
+  it('lists the cited sources with links to the knowledge they came from', async () => {
+    askMerchantBusinessAnalyst.mockResolvedValueOnce({
+      answer: 'Minimum is 50 units [D1]. See the policy [K1].',
+      sources: [
+        { ref: 'K1', kind: 'knowledge_entry', entryId: 'e_1', title: 'Wholesale' },
+        { ref: 'D1', kind: 'document', documentId: 'd_1', title: 'Supplier terms', chunk: 2 },
+      ],
+    });
     render(<WorkspaceAnalystForm workspaceId="ws_1" />);
-    expect(screen.getByText(/answers only from the knowledge entries and policies/)).toBeTruthy();
-    expect(screen.getByText(/does not look at customer, order or revenue data/)).toBeTruthy();
+    ask('Minimum?');
+    const doc = await screen.findByRole('link', { name: /\[D1\]\s*Supplier terms · section 2/ });
+    expect(doc.getAttribute('href')).toBe('/workspace/ws_1/knowledge');
+    expect(screen.getByRole('link', { name: /\[K1\]\s*Wholesale/ }).getAttribute('href')).toBe('/workspace/ws_1/knowledge/e_1');
   });
 
   it('retries the same question from the error state', async () => {
@@ -82,5 +98,20 @@ describe('WorkspaceAnalystForm', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
     expect(await screen.findByText('Second time works.')).toBeTruthy();
     expect(askMerchantBusinessAnalyst).toHaveBeenNthCalledWith(2, 'ws_1', 'Shipping policy?');
+  });
+
+  it('chat behaviour: Enter sends, Shift+Enter does not, and New chat clears the transcript', async () => {
+    askMerchantBusinessAnalyst.mockResolvedValueOnce({ answer: 'Sent with Enter.' });
+    render(<WorkspaceAnalystForm workspaceId="ws_1" />);
+    const box = screen.getByLabelText('Your question');
+    fireEvent.change(box, { target: { value: 'Line one' } });
+    fireEvent.keyDown(box, { key: 'Enter', shiftKey: true });
+    expect(askMerchantBusinessAnalyst).not.toHaveBeenCalled();
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(await screen.findByText('Sent with Enter.')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
+    expect(screen.queryByText('Sent with Enter.')).toBeNull();
+    expect(screen.getByText('What would you like to know?')).toBeTruthy();
   });
 });
