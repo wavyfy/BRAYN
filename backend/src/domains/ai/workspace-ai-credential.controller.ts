@@ -1,5 +1,8 @@
-import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Patch, Post, Put, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Injectable, Param, Patch, Post, Put, UseGuards, type CanActivate } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { ZodValidationPipe } from '../../common/api/zod-validation.pipe';
+import { NotFoundError } from '../../common/errors/app-error';
+import type { Env } from '../../config/env.schema';
 import { RequestContext } from '../../common/logging/request-context';
 import { RateLimitTier } from '../../common/rate-limit/rate-limit.decorator';
 import { WorkspaceMembershipGuard } from '../workspace/workspace-membership.guard';
@@ -13,12 +16,25 @@ const canManage = () => {
   return role === 'owner' || role === 'admin';
 };
 
+/** BYOK off: the key endpoints do not exist — no key is accepted or sent to the provider, and no BYOK table is read. */
+@Injectable()
+export class ByokEnabledGuard implements CanActivate {
+  constructor(private readonly config: ConfigService<Env, true>) {}
+
+  canActivate(): boolean {
+    if (this.config.get('BRAYN_BYOK_ENABLED', { infer: true }) !== 'true') {
+      throw new NotFoundError('AI provider settings are not enabled on this deployment.');
+    }
+    return true;
+  }
+}
+
 /**
  * Settings → AI provider (BYOK). Every member may read whether AI is available (so the UI can switch AI features
  * off); only owners/admins see the key hint and manage the key. No response ever contains the key itself.
  */
 @Controller('workspaces/:workspaceId/ai-provider')
-@UseGuards(WorkspaceMembershipGuard)
+@UseGuards(WorkspaceMembershipGuard, ByokEnabledGuard)
 export class WorkspaceAiCredentialController {
   constructor(
     private readonly credentials: WorkspaceAiCredentialService,
