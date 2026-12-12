@@ -65,6 +65,18 @@ export default async function HomePage() {
             ))}
           </ul>
         )}
+
+        {workspaces.length > 0 && (
+          <details className="group mt-4 rounded-xl border border-border bg-surface shadow-panel">
+            <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between rounded-xl px-4 py-3 text-[13px] font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus">
+              Create another workspace
+              <ChevronRightIcon aria-hidden className="h-4 w-4 text-muted-foreground transition-transform group-open:rotate-90" />
+            </summary>
+            <div className="border-t border-border p-4">
+              <CreateWorkspaceForm />
+            </div>
+          </details>
+        )}
       </div>
     </main>
   );
