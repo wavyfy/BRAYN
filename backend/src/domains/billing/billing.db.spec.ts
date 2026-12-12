@@ -1,6 +1,6 @@
 import { createHmac, randomUUID } from 'node:crypto';
 import { APP_GUARD } from '@nestjs/core';
-import { ConfigModule } from '@nestjs/config';
+import { ConfigModule, ConfigService } from '@nestjs/config';
 import { FastifyAdapter, type NestFastifyApplication } from '@nestjs/platform-fastify';
 import { Test } from '@nestjs/testing';
 import { and, eq, inArray } from 'drizzle-orm';
@@ -39,6 +39,8 @@ const ENV: Record<string, string> = {
 /** A stand-in for Razorpay's API: just enough state to drive a subscription through its life. */
 const remote = new Map<string, { id: string; status: string; current_end: number | null; short_url: string }>();
 const calls: string[] = [];
+/** Subscriptions whose payment lands in the instant before they are cancelled. */
+const paidOnCancel = new Set<string>();
 /** Each entry delays one subscription fetch until it resolves. */
 const stalls: (() => Promise<unknown>)[] = [];
 const razorpayFetch = vi.fn(async (url: string, init: { method: string; body?: string }) => {
@@ -59,6 +61,7 @@ const razorpayFetch = vi.fn(async (url: string, init: { method: string; body?: s
   }
   const [, , id, action] = path.split('/');
   const row = remote.get(id!)!;
+  if (action === 'cancel' && paidOnCancel.has(id!)) return reply({ ...row, status: 'cancelled', paid_count: 1 });
   const stall = stalls.shift();
   if (stall && init.method === 'GET') {
     // What Razorpay would have said when the request arrived, delivered late.
@@ -307,6 +310,48 @@ describe('Billing (HTTP, real guard and database, stubbed Razorpay)', { timeout:
     expect(calls.filter((c) => /^POST \/subscriptions\/.+\/cancel$/.test(c))).toHaveLength(1);
     const audit = await db.client.select().from(billingAuditLog).where(eq(billingAuditLog.workspaceId, w.id));
     expect(audit.map((row) => row.action)).toContain('checkout_orphan_cancelled');
+  });
+
+  it('flags a payment that lands while an unpaid checkout is being dropped', async () => {
+    const w = await workspace();
+    await billing(w, 'POST', '/checkout', { tier: 'starter', interval: 'monthly' });
+    const id = await subscriptionId(w.id);
+    paidOnCancel.add(id);
+    // Redeeming a code drops the unpaid one.
+    const coupons = await coupon([w.id]);
+    expect((await billing(w, 'POST', '/redeem', { code: coupons.code })).statusCode).toBe(409);
+    const audit = await db.client.select().from(billingAuditLog).where(eq(billingAuditLog.workspaceId, w.id));
+    expect(audit.map((row) => row.action)).toContain('payment_without_access');
+    expect(await app.get(BillingService).entitledTier(w.id)).toBeNull();
+  });
+
+  it('flags a charge reported for a checkout that was already dropped', async () => {
+    const w = await workspace();
+    await billing(w, 'POST', '/checkout', { tier: 'starter', interval: 'monthly' });
+    const id = await subscriptionId(w.id);
+    const granted = await coupon([w.id]);
+    expect((await billing(w, 'POST', '/redeem', { code: granted.code })).statusCode).toBe(204);
+    Object.assign(remote.get(id)!, { status: 'cancelled', paid_count: 1 });
+    expect((await webhook(id, 'subscription.charged')()).statusCode).toBe(200);
+    const audit = await db.client.select().from(billingAuditLog).where(eq(billingAuditLog.workspaceId, w.id));
+    expect(audit.map((row) => row.action)).toContain('payment_without_access');
+    expect(await view(w)).toMatchObject({ subscription: { source: 'complimentary' } });
+  });
+
+  it('never gives access for a test payment in production', async () => {
+    const w = await workspace();
+    await billing(w, 'POST', '/checkout', { tier: 'starter', interval: 'monthly' });
+    const id = await subscriptionId(w.id);
+    remote.get(id)!.status = 'active';
+    await billing(w, 'POST', '/sync');
+    const tier = () => app.get(BillingService).entitledTier(w.id);
+    expect(await tier()).toBe('starter');
+    const config = app.get(ConfigService);
+    const real = config.get.bind(config);
+    const spy = vi.spyOn(config, 'get').mockImplementation(((key: string, options?: object) =>
+      key === 'NODE_ENV' ? 'production' : real(key, options as never)) as never);
+    expect(await tier()).toBeNull();
+    spy.mockRestore();
   });
 
   it('does not let workspaces waiting on the provider stop anyone else', async () => {

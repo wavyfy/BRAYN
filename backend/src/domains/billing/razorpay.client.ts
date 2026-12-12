@@ -8,6 +8,8 @@ export type RazorpaySubscription = {
   id: string;
   status: string;
   current_end?: number | null;
+  /** How many billing cycles have been charged. */
+  paid_count?: number;
   short_url?: string | null;
 };
 
