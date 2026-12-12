@@ -327,3 +327,22 @@ export async function testAiProviderKey(workspaceId: string, apiKey: string, mod
 export async function removeAiProviderKey(workspaceId: string) {
   return apiFetch(`/api/v1/workspaces/${workspaceId}/ai-provider`, { method: 'DELETE' });
 }
+
+export async function startCheckout(workspaceId: string, tier: string, interval: string): Promise<{ checkoutUrl: string }> {
+  return apiFetch(`/api/v1/workspaces/${workspaceId}/billing/checkout`, {
+    method: 'POST',
+    body: JSON.stringify({ tier, interval }),
+  });
+}
+
+export async function cancelSubscription(workspaceId: string) {
+  return apiFetch(`/api/v1/workspaces/${workspaceId}/billing/cancel`, { method: 'POST' });
+}
+
+export async function refreshBilling(workspaceId: string) {
+  return apiFetch(`/api/v1/workspaces/${workspaceId}/billing/sync`, { method: 'POST' });
+}
+
+export async function redeemBillingCode(workspaceId: string, code: string) {
+  return apiFetch(`/api/v1/workspaces/${workspaceId}/billing/redeem`, { method: 'POST', body: JSON.stringify({ code }) });
+}

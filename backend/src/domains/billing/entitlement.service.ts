@@ -1,34 +1,43 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Env } from '../../config/env.schema';
+import { BillingService } from './billing.service';
+import { parseCatalog, type FeatureKey, type LimitKey } from './catalog';
 
-export type LimitKey = 'members' | 'integrations' | 'customers' | 'ai_requests';
-/** Candidates only: which of these a plan gates is a founder decision. */
-export type FeatureKey = 'ask_brayn' | 'customer_summary' | 'automations' | 'knowledge_uploads';
-
-export type Entitlement = { allowed: true } | { allowed: false; reason: 'no_subscription' };
+export type { FeatureKey, LimitKey };
+export type Entitlement = { allowed: true } | { allowed: false; reason: 'no_subscription' | 'limit_reached' };
 
 /**
  * The only place that answers "may this workspace do that?". Nothing calls it yet; see ENFORCEMENT.md.
  *
  * Enforcement is OFF unless `BRAYN_BILLING_ENFORCEMENT` is exactly 'true', and OFF allows everything without reading
- * any billing state. There are no plans or subscriptions yet, so ON refuses: an early switch-on fails closed.
+ * any billing state. ON refuses a workspace with no paying or complimentary subscription.
  */
 @Injectable()
 export class EntitlementService {
-  constructor(private readonly config: ConfigService<Env, true>) {}
+  constructor(
+    private readonly config: ConfigService<Env, true>,
+    private readonly billing: BillingService,
+  ) {}
 
-  async checkLimit(workspaceId: string, limit: LimitKey): Promise<Entitlement> {
-    return this.decide(workspaceId, limit);
+  private get enforced() {
+    return this.config.get('BRAYN_BILLING_ENFORCEMENT', { infer: true }) === 'true';
   }
 
-  async checkFeature(workspaceId: string, feature: FeatureKey): Promise<Entitlement> {
-    return this.decide(workspaceId, feature);
+  /** `currentCount` is how many the workspace holds now; a limit the catalog does not set is not limited. */
+  async checkLimit(workspaceId: string, limit: LimitKey, currentCount: number): Promise<Entitlement> {
+    if (!this.enforced) return { allowed: true };
+    const tier = await this.billing.entitledTier(workspaceId);
+    if (!tier) return { allowed: false, reason: 'no_subscription' };
+    const max = parseCatalog(this.config.get('BRAYN_BILLING_CATALOG', { infer: true }))[tier]?.limits[limit];
+    if (max !== undefined && currentCount >= max) return { allowed: false, reason: 'limit_reached' };
+    return { allowed: true };
   }
 
-  // The arguments are the contract callers code against; the decision reads them once plans exist.
-  private decide(...[]: [workspaceId: string, key: LimitKey | FeatureKey]): Entitlement {
-    if (this.config.get('BRAYN_BILLING_ENFORCEMENT', { infer: true }) !== 'true') return { allowed: true };
-    return { allowed: false, reason: 'no_subscription' };
+  /** Every plan has every feature until the founder decides otherwise, so the feature key is not read yet. */
+  async checkFeature(...[workspaceId]: [workspaceId: string, feature: FeatureKey]): Promise<Entitlement> {
+    if (!this.enforced) return { allowed: true };
+    const tier = await this.billing.entitledTier(workspaceId);
+    return tier ? { allowed: true } : { allowed: false, reason: 'no_subscription' };
   }
 }

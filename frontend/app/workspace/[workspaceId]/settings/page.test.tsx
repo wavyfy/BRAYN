@@ -14,6 +14,10 @@ vi.mock('../../../actions', () => ({
   updateMemberRole: vi.fn(),
   removeMember: vi.fn(),
   transferOwnership: vi.fn(),
+  startCheckout: vi.fn(),
+  cancelSubscription: vi.fn(),
+  refreshBilling: vi.fn(),
+  redeemBillingCode: vi.fn(),
 }));
 
 import { ApiError } from '@/lib/api';
@@ -30,6 +34,8 @@ const load = (role: string) => {
         { id: 'm2', userId: 'other-user', role: 'support' },
       ];
     if (path === '/api/v1/users/me') return { id: 'me-user-1' };
+    if (path === '/api/v1/workspaces/ws_1/billing')
+      return { paymentsEnabled: false, subscription: null, plans: [], payments: [] };
     throw new Error(`unexpected ${path}`);
   });
   return SettingsPage({ params: Promise.resolve({ workspaceId: 'ws_1' }) });
@@ -75,17 +81,16 @@ describe('SettingsPage', () => {
     vi.stubEnv('BRAYN_BILLING_UI', 'true');
     render(await load('owner'));
     expect(screen.getByRole('heading', { name: 'Plan and billing' })).toBeTruthy();
-    expect(screen.getByText('Not configured')).toBeTruthy();
+    expect(screen.getByText('No subscription')).toBeTruthy();
     vi.unstubAllEnvs();
   });
 
-  it.each(['admin', 'marketing', 'support', 'analyst'])('withholds billing details from %s, even with demo data on', async (role) => {
+  it.each(['admin', 'marketing', 'support', 'analyst'])('never loads billing details for %s', async (role) => {
     vi.stubEnv('BRAYN_BILLING_UI', 'true');
-    vi.stubEnv('BRAYN_BILLING_DEMO', 'active');
     render(await load(role));
     expect(screen.getByText(/Only the workspace owner/)).toBeTruthy();
     expect(screen.queryByText('Current plan')).toBeNull();
-    expect(screen.queryByText(/Demo plan/)).toBeNull();
+    expect(apiFetch).not.toHaveBeenCalledWith('/api/v1/workspaces/ws_1/billing');
     vi.unstubAllEnvs();
   });
 

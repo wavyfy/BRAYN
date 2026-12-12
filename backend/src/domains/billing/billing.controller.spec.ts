@@ -30,7 +30,6 @@ describe('BillingController authorization', () => {
 
   it('lets the owner in', async () => {
     await expect(access('owner')).resolves.toBe(true);
-    expect(new BillingController().get()).toEqual({ state: 'not_configured' });
   });
 
   it.each(['admin', 'marketing', 'support', 'analyst', null])('refuses %s', async (role) => {
