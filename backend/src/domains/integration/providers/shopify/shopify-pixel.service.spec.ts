@@ -388,9 +388,15 @@ describe('ShopifyPixelService', () => {
       await expect(off.service.autoProvisionAfterInstall('ws_1')).resolves.toBeUndefined();
       expect(off.adapter.upsertWebPixel).not.toHaveBeenCalled();
       const broken = make();
-      broken.integrationService.getCredentials.mockRejectedValue(new Error('db down'));
+      broken.integrationService.listByWorkspace.mockRejectedValue(new Error('db down'));
       await expect(broken.service.autoProvisionAfterInstall('ws_1')).resolves.toBeUndefined();
     });
+  });
+
+  it('never re-enables tracking a merchant turned off or disconnected when Shopify is re-authorised', async () => {
+    const { service, adapter } = make({ tracking: {} });
+    await service.autoProvisionAfterInstall('ws_1');
+    expect(adapter.upsertWebPixel).not.toHaveBeenCalled();
   });
 
   describe('deactivation and uninstall', () => {

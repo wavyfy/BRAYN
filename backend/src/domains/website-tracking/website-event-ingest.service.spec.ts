@@ -41,6 +41,8 @@ const baseInput: IngestWebsiteEventInput = {
 
 function makeDeps(
   overrides: {
+    /** SHOPIFY_WEB_PIXEL_ENABLED; on unless a test switches it off. */
+    pixelEnabled?: boolean;
     select?: unknown[];
     reserve?: boolean;
     visitorRow?: unknown;
@@ -106,6 +108,7 @@ function makeDeps(
     WEBSITE_EVENT_RATE_LIMIT_IP_MAX: 120,
     WEBSITE_EVENT_RATE_LIMIT_WORKSPACE_MAX: 6000,
     BRAYN_ENV: 'development',
+    SHOPIFY_WEB_PIXEL_ENABLED: overrides.pixelEnabled === false ? 'false' : 'true',
   };
 
   const service = new WebsiteEventIngestService(
@@ -246,6 +249,21 @@ describe('WebsiteEventIngestService', () => {
       const paused = { credentials: { ...STORED_CREDENTIALS, trackingMode: 'pixel', pixelToken: 't' } };
       await expect(makeDeps(paused).service.ingest('ws_1', baseInput, { ...CTX, writeKey: 'wrong' })).rejects.toMatchObject({ code: 'UNAUTHENTICATED' });
       await expect(makeDeps(paused).service.ingest('ws_1', baseInput, { ...CTX, origin: 'https://evil.example' })).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+    });
+  });
+
+  describe('flag off is the kill switch', () => {
+    const PIXEL = { ...STORED_CREDENTIALS, trackingMode: 'pixel', pixelToken: 'pixel_token_for_ws_1' };
+
+    it('accepts no pixel event, even with a provisioned token', async () => {
+      const { service, client } = makeDeps({ credentials: PIXEL, pixelEnabled: false });
+      await expect(service.ingestPixel('ws_1', baseInput, { pixelToken: 'pixel_token_for_ws_1', ip: '203.0.113.7' })).rejects.toMatchObject({ code: 'UNAUTHENTICATED' });
+      expect(client.insert).not.toHaveBeenCalled();
+    });
+
+    it('lets the manual snippet count again instead of pausing it', async () => {
+      const { service } = makeDeps({ credentials: PIXEL, pixelEnabled: false });
+      await expect(service.ingest('ws_1', baseInput, CTX)).resolves.toEqual({ status: 'accepted' });
     });
   });
 

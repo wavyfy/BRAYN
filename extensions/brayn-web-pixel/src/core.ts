@@ -53,7 +53,7 @@ const ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 const MAX_TEXT = 500;
 const clip = (value: unknown, max = MAX_TEXT): string | undefined => (typeof value === 'string' ? value.slice(0, max) : undefined);
 /** Mirrors backend `pixel-payload.ts`: no query string, fragment, credentials, or checkout/order/account path tail. */
-const SENSITIVE_PATH = /\/(checkouts?|orders?|account|invoices?|authentication|cart\/c)(\/.*)$/i;
+const SENSITIVE_PATH = /\/(checkouts?|orders?|account|invoices?|authentication|cart\/c|gift_cards)(\/.*)$/i;
 const safeUrl = (value: unknown): string | undefined => {
   if (typeof value !== 'string') return undefined;
   const match = /^(https?:\/\/[^/@\s]+)(\/[^\s]*)?$/i.exec(value.split('#')[0]!.split('?')[0]!);
@@ -62,7 +62,11 @@ const safeUrl = (value: unknown): string | undefined => {
 /** Referrer is reduced to its origin: its path/query can carry search terms or identifiers. */
 const originOf = (value: unknown): string | undefined => {
   const url = safeUrl(value);
-  return url ? new URL(url).origin : undefined;
+  try {
+    return url ? new URL(url).origin : undefined;
+  } catch {
+    return undefined;
+  }
 };
 const idOf = (value: unknown): string | undefined => (typeof value === 'string' || typeof value === 'number' ? String(value).slice(0, 128) : undefined);
 const num = (value: unknown): number | undefined => {

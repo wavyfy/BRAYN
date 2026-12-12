@@ -82,4 +82,9 @@ describe('ShopifyPixelSetup', () => {
     await clickInDialog('Turn off');
     await waitFor(() => expect(deactivateShopifyPixel).toHaveBeenCalledWith('ws_1'));
   });
+
+  it('keeps "Turn off pixel" for a pixel that is still on after provisioning was switched off on this deployment', () => {
+    render(<ShopifyPixelSetup workspaceId="ws_1" state={{ ...base, enabled: false, mode: 'pixel', status: 'active' }} />);
+    expect(screen.getByRole('button', { name: 'Turn off pixel' })).toBeTruthy();
+  });
 });

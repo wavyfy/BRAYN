@@ -203,9 +203,10 @@ export class ShopifyPixelService {
   async autoProvisionAfterInstall(workspaceId: string): Promise<void> {
     if (!this.isEnabled()) return;
     try {
-      const existing =
-        (await this.integrationService.getCredentials(workspaceId, 'website_tracking')) ?? {};
-      if (existing.writeKey || existing.pixelToken) return;
+      // First install only: any website_tracking row, even turned off or disconnected, is a merchant choice that a
+      // later re-authorisation must not override.
+      const rows = await this.integrationService.listByWorkspace(workspaceId);
+      if (rows.some((row) => row.provider === 'website_tracking')) return;
       await this.activate(workspaceId);
     } catch (error) {
       this.logger.event('warn', 'Shopify web pixel auto-provisioning skipped', 'ShopifyPixel', {

@@ -91,7 +91,7 @@ export class WebsiteEventIngestService {
     private readonly identityResolutionService: IdentityResolutionService,
     private readonly redis: RedisService,
     private readonly logger: StructuredLoggerService,
-    config: ConfigService<Env, true>,
+    private readonly config: ConfigService<Env, true>,
     private readonly erasedIdentifiers: ErasedIdentifierService,
   ) {
     this.windowSeconds = config.get('RATE_LIMIT_WINDOW_SECONDS', { infer: true });
@@ -106,7 +106,8 @@ export class WebsiteEventIngestService {
     const credentials = await this.authenticate(workspaceId, context.writeKey);
     this.verifyOrigin(credentials.allowedOrigins, context.origin);
     // The app pixel took over (explicit merchant action): a still-installed manual snippet must not double-count.
-    if (credentials.trackingMode === 'pixel') return { status: 'paused' };
+    // With the flag off the pixel path is closed, so the snippet counts again.
+    if (credentials.trackingMode === 'pixel' && this.pixelEnabled()) return { status: 'paused' };
 
     await this.enforceRateLimit('website-workspace', workspaceId, this.workspaceMax);
     return this.accept(workspaceId, input, credentials.identitySecret);
@@ -121,6 +122,8 @@ export class WebsiteEventIngestService {
    */
   async ingestPixel(workspaceId: string, input: IngestWebsiteEventInput, context: PixelEventRequestContext): Promise<WebsiteEventIngestResult> {
     await this.enforceRateLimit('website-ip', context.ip, this.ipMax);
+    // The flag is the kill switch: off means no pixel event is accepted, whatever was provisioned.
+    if (!this.pixelEnabled()) throw new UnauthenticatedError('Missing or invalid pixel token.');
     if (input.eventType === 'identity_signal') {
       throw new ValidationError('The Shopify pixel cannot send identity signals.');
     }
@@ -254,6 +257,10 @@ export class WebsiteEventIngestService {
     const expected = createHmac('sha256', identitySecret).update(email).digest();
     const supplied = Buffer.from(signature, 'hex');
     return { email, verified: supplied.length === expected.length && timingSafeEqual(supplied, expected) };
+  }
+
+  private pixelEnabled(): boolean {
+    return this.config.get('SHOPIFY_WEB_PIXEL_ENABLED', { infer: true }) === 'true';
   }
 
   private async authenticate(workspaceId: string, writeKey: string | null): Promise<{ allowedOrigins?: string; identitySecret?: string; trackingMode?: string }> {

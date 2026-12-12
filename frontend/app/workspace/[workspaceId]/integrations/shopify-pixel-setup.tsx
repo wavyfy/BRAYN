@@ -25,7 +25,9 @@ export function ShopifyPixelSetup({ workspaceId, state }: { workspaceId: string;
   const router = useRouter();
   const { confirm, dialog } = useConfirm();
 
-  if (!state.enabled || !state.shopConnected) return null;
+  const active = state.status === 'active' && state.mode === 'pixel';
+  // With provisioning switched off, a pixel that is still on keeps its "turn off" control.
+  if (!state.shopConnected || (!state.enabled && !active)) return null;
 
   const run = async (kind: 'activate' | 'deactivate') => {
     setPending(kind);
@@ -44,7 +46,6 @@ export function ShopifyPixelSetup({ workspaceId, state }: { workspaceId: string;
     }
   };
 
-  const active = state.status === 'active' && state.mode === 'pixel';
   const hasSnippet = state.legacySnippet.writeKeyConfigured;
 
   return (

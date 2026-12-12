@@ -45,4 +45,8 @@ describe('sanitizePixelPayload', () => {
     expect(sanitizePixelPayload({ quantity: '2', total: Number.NaN, productId: 5 })).toEqual({});
     expect(sanitizePixelPayload(undefined)).toEqual({});
   });
+  it('drops a referrer the URL parser rejects instead of failing, and redacts gift card links', () => {
+    expect(sanitizePixelPayload({ referrer: 'http://a:b' })).toEqual({});
+    expect(sanitizePixelUrl('https://shop.test/gift_cards/abc123')).toBe('https://shop.test/gift_cards/[redacted]');
+  });
 });
