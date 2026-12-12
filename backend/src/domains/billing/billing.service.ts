@@ -123,6 +123,10 @@ export class BillingService {
   async entitledTier(workspaceId: string): Promise<Tier | null> {
     const row = await this.liveSubscription(this.database.client, workspaceId);
     if (!row || !ENTITLED.includes(row.status)) return null;
+    // shortcut: this build can only take test money, so a paid row counts only where test payments are switched on in a
+    // deployment explicitly marked as development. Store the mode on the row before live payments exist.
+    const testOnly = this.razorpay.enabled && this.config.get('BRAYN_ENV', { infer: true }) === 'development';
+    if (row.source === 'razorpay' && !testOnly) return null;
     if (row.source === 'complimentary' && (!row.expiresAt || row.expiresAt <= new Date())) return null;
     return row.tier;
   }
@@ -198,7 +202,11 @@ export class BillingService {
         await this.razorpay.cancelSubscription(live.providerSubscriptionId!, true);
         await this.update(db, live.id, { cancelAtPeriodEnd: true });
       } else if (!ENDED.includes(remote.status)) {
-        await this.razorpay.cancelSubscription(live.providerSubscriptionId!, false);
+        const cancelled = await this.razorpay.cancelSubscription(live.providerSubscriptionId!, false);
+        // Charged between the question and the cancellation: nothing was given for it.
+        if ((cancelled.paid_count ?? 0) > (remote.paid_count ?? 0)) {
+          await this.auditUnappliedPayment(live, cancelled.paid_count!);
+        }
       }
     }
     // Recorded before the refresh, which can fail after Razorpay has already cancelled.
@@ -244,13 +252,18 @@ export class BillingService {
     if (seen) return { received: true };
 
     const [row] = await db
-      .select({ id: billingSubscriptions.id })
+      .select()
       .from(billingSubscriptions)
       .where(eq(billingSubscriptions.providerSubscriptionId, subscriptionId));
     if (!row) return { received: true };
 
     // A superseded or ended subscription is not live, so it never takes the slot back.
-    await this.refresh(row.id);
+    if (row.live) await this.refresh(row.id);
+    // A row that ended without ever having a paid period: money taken on it bought nothing.
+    else if (!row.currentPeriodEnd) {
+      const remote = await this.razorpay.getSubscription(subscriptionId);
+      if (remote.paid_count) await this.auditUnappliedPayment(row, remote.paid_count);
+    }
     await db.insert(billingWebhookEvents).values({ eventId: key }).onConflictDoNothing();
     return { received: true };
   }
@@ -421,11 +434,25 @@ export class BillingService {
     if (remote.status !== 'created' && !ENDED.includes(remote.status)) {
       throw new ConflictError('A payment for this workspace is already in progress. Refresh the billing status.');
     }
-    if (remote.status === 'created') await this.razorpay.cancelSubscription(row.providerSubscriptionId!, false);
+    // A payment can land between the question and the cancellation; the answer to the cancellation shows it.
+    const paid =
+      remote.status === 'created'
+        ? (await this.razorpay.cancelSubscription(row.providerSubscriptionId!, false)).paid_count
+        : remote.paid_count;
     await this.database.transaction(async (tx) => {
       await this.update(tx, row.id, { status: 'cancelled', live: false });
       await this.audit(tx, row.workspaceId, actor, 'checkout_abandoned', {});
     });
+    if (paid) {
+      await this.auditUnappliedPayment(row, paid);
+      throw new ConflictError('A payment arrived as this checkout was closed. Contact support before paying again.');
+    }
+  }
+
+  /** For an operator to refund: the provider charged a subscription that gives no access. */
+  private async auditUnappliedPayment(row: Subscription, paidCount: number): Promise<void> {
+    const detail = { providerSubscriptionId: row.providerSubscriptionId, paidCount };
+    await this.audit(this.database.client, row.workspaceId, 'razorpay', 'payment_without_access', detail);
   }
 
   private async providerPlan(tier: Tier, interval: Interval, amountPaise: number): Promise<string> {
