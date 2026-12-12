@@ -146,7 +146,7 @@ export function BillingOverview({ workspaceId, view }: { workspaceId: string; vi
         </dl>
         {subscription && (
           <div className="flex flex-wrap items-center gap-2 px-5 py-4">
-            {subscription.checkoutUrl && (
+            {subscription.checkoutUrl?.startsWith('https://') && (
               <a className="text-[13px] font-medium text-accent underline" href={subscription.checkoutUrl} target="_blank" rel="noreferrer">
                 Open payment page
               </a>

@@ -51,7 +51,8 @@ const razorpayFetch = vi.fn(async (url: string, init: { method: string; body?: s
     return reply(row);
   }
   if (path.startsWith('/invoices')) {
-    return reply({ items: [{ id: 'inv_1', status: 'paid', amount: 1000, paid_at: 1_800_000_000 }] });
+    const mine = { id: 'inv_1', subscription_id: path.split('=')[1], status: 'paid', amount: 1000, paid_at: 1_800_000_000 };
+    return reply({ items: [mine, { ...mine, id: 'inv_other', subscription_id: 'sub_someone_else' }] });
   }
   const [, , id, action] = path.split('/');
   const row = remote.get(id!)!;
@@ -225,6 +226,26 @@ describe('Billing (HTTP, real guard and database, stubbed Razorpay)', { timeout:
     await webhook(id, 'subscription.cancelled')();
     expect(await view(w)).toMatchObject({ subscription: { status: 'cancelled' } });
     expect((await billing(w, 'POST', '/checkout', choice)).statusCode).toBe(201);
+  });
+
+  it('cancels by what Razorpay says, keeping paid time when the webhook has not arrived', async () => {
+    const w = await workspace();
+    await billing(w, 'POST', '/checkout', { tier: 'starter', interval: 'monthly' });
+    const id = await subscriptionId(w.id);
+    remote.get(id)!.status = 'active';
+    expect((await billing(w, 'POST', '/cancel')).statusCode).toBe(204);
+    expect(await view(w)).toMatchObject({ subscription: { status: 'active', cancelAtPeriodEnd: true } });
+  });
+
+  it('lets one billing change per workspace run, whatever the case of the id, and turns the rest away', async () => {
+    const w = await workspace();
+    const upper = { ...w, id: w.id.toUpperCase() };
+    const results = await Promise.all(
+      [w, upper, w, upper, w, upper].map((target) => billing(target, 'POST', '/checkout', { tier: 'starter', interval: 'monthly' })),
+    );
+    expect(results.every((r) => r.statusCode === 201 || r.statusCode === 409)).toBe(true);
+    expect(results.some((r) => r.statusCode === 201)).toBe(true);
+    expect(calls.filter((c) => c === 'POST /subscriptions')).toHaveLength(1);
   });
 
   it('refuses a tier or interval with no configured price', async () => {

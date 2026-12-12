@@ -30,6 +30,10 @@ const ENDED = ['cancelled', 'completed', 'expired'];
 /** States that give access. `pending` is Razorpay retrying a failed charge; `halted` is after the retries ran out. */
 const ENTITLED = ['active', 'pending'];
 
+/** Billing changes hold a database connection across Razorpay calls, so only this many may run at once. */
+const MAX_IN_FLIGHT = 3;
+const BUSY = 'Another billing change is in progress. Try again in a moment.';
+
 export const hashCode = (code: string) => createHash('sha256').update(code.trim().toUpperCase()).digest('hex');
 
 export type BillingView = {
@@ -52,6 +56,8 @@ export type BillingView = {
 
 @Injectable()
 export class BillingService {
+  private inFlight = 0;
+
   constructor(
     private readonly database: DatabaseService,
     private readonly razorpay: RazorpayClient,
@@ -110,7 +116,9 @@ export class BillingService {
     return this.locked(workspaceId, async (tx) => {
       const live = await this.releaseExpired(tx, workspaceId);
       if (live?.source === 'razorpay' && live.status === 'created') {
-        if (live.tier === tier && live.interval === interval && live.amountPaise === amountPaise && live.checkoutUrl) {
+        const same = live.tier === tier && live.interval === interval && live.amountPaise === amountPaise;
+        // Razorpay is asked first: a stored link may have been paid or cancelled since.
+        if (same && live.checkoutUrl && (await this.razorpay.getSubscription(live.providerSubscriptionId!)).status === 'created') {
           return { checkoutUrl: live.checkoutUrl };
         }
         await this.abandon(tx, live, actor);
@@ -146,14 +154,20 @@ export class BillingService {
       if (!live) throw new NotFoundError('There is no subscription to cancel.');
       if (live.source === 'complimentary') {
         await this.update(tx, live.id, { status: 'cancelled', live: false });
-      } else if (live.status === 'active') {
-        // Paid-for time is kept: Razorpay keeps it active until the cycle ends, then reports it cancelled.
-        if (live.cancelAtPeriodEnd) return;
-        await this.razorpay.cancelSubscription(live.providerSubscriptionId!, true);
-        await this.update(tx, live.id, { cancelAtPeriodEnd: true });
       } else {
-        const result = await this.razorpay.cancelSubscription(live.providerSubscriptionId!, false);
-        await this.apply(tx, live, result, actor);
+        // Branch on what Razorpay says now: a payment may not have reached us yet, and paid time must be kept.
+        const remote = await this.razorpay.getSubscription(live.providerSubscriptionId!);
+        if (ENDED.includes(remote.status)) {
+          await this.apply(tx, live, remote, actor);
+        } else if (remote.status === 'active') {
+          // Razorpay keeps it active until the cycle ends, then reports it cancelled.
+          if (live.cancelAtPeriodEnd) return;
+          await this.razorpay.cancelSubscription(live.providerSubscriptionId!, true);
+          await this.apply(tx, live, remote, actor);
+          await this.update(tx, live.id, { cancelAtPeriodEnd: true });
+        } else {
+          await this.apply(tx, live, await this.razorpay.cancelSubscription(live.providerSubscriptionId!, false), actor);
+        }
       }
       await this.audit(tx, workspaceId, actor, 'cancel_requested', { status: live.status });
     });
@@ -280,7 +294,7 @@ export class BillingService {
         .values({
           codeHash: hashCode(code),
           tier: input.tier,
-          allowedWorkspaceIds: input.workspaceIds,
+          allowedWorkspaceIds: input.workspaceIds.map((workspaceId) => workspaceId.toLowerCase()),
           maxRedemptions: input.maxRedemptions,
           redeemBy: new Date(Date.now() + input.redeemByDays * 86_400_000),
           accessDays: input.accessDays,
@@ -310,12 +324,24 @@ export class BillingService {
     });
   }
 
-  /** One billing change per workspace at a time. */
-  private locked<T>(workspaceId: string, work: (tx: NodePgDatabase) => Promise<T>): Promise<T> {
-    return this.database.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`billing:${workspaceId}`}, 0))`);
-      return work(tx);
-    });
+  /**
+   * One billing change per workspace at a time. Nobody queues: a waiter would hold a pooled connection, so a busy lock
+   * or a full house answers 409 at once (a webhook is then retried by Razorpay).
+   */
+  private async locked<T>(workspaceId: string, work: (tx: NodePgDatabase) => Promise<T>): Promise<T> {
+    if (this.inFlight >= MAX_IN_FLIGHT) throw new ConflictError(BUSY);
+    this.inFlight += 1;
+    try {
+      return await this.database.transaction(async (tx) => {
+        const { rows } = await tx.execute(
+          sql`select pg_try_advisory_xact_lock(hashtextextended(${`billing:${workspaceId}`}, 0)) as locked`,
+        );
+        if (!rows[0]?.locked) throw new ConflictError(BUSY);
+        return work(tx);
+      });
+    } finally {
+      this.inFlight -= 1;
+    }
   }
 
   private async liveSubscription(tx: NodePgDatabase, workspaceId: string): Promise<Subscription | undefined> {
@@ -383,7 +409,12 @@ export class BillingService {
     if (ids.length === 0) return [];
     if (!this.razorpay.enabled) return null;
     try {
-      const invoices = (await Promise.all(ids.map((id) => this.razorpay.listInvoices(id)))).flat();
+      // Filtered again here: another workspace's invoice must never show even if the provider ignores the filter.
+      const invoices = (
+        await Promise.all(
+          ids.map(async (id) => (await this.razorpay.listInvoices(id)).filter((i) => i.subscription_id === id)),
+        )
+      ).flat();
       return invoices.map((invoice) => {
         const seconds = invoice.paid_at ?? invoice.issued_at;
         return {

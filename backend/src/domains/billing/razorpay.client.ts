@@ -13,6 +13,7 @@ export type RazorpaySubscription = {
 
 export type RazorpayInvoice = {
   id: string;
+  subscription_id?: string | null;
   status: string;
   amount: number;
   paid_at?: number | null;
