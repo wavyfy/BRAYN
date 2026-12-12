@@ -1,11 +1,10 @@
 import Link from 'next/link';
 import { apiFetch, ApiError } from '@/lib/api';
-import { Card } from '@/components/ui/card';
 import { ApiErrorState } from '@/components/api-error-state';
 import { PageBody, PageHeader } from '@/components/ui/page-header';
 import { StatusDot } from '@/components/ui/status-badge';
 import { EmptyState } from '@/components/ui/empty-state';
-import { SectionHeader } from '@/components/ui/section';
+import { Block, SectionHeader } from '@/components/ui/section';
 import { AutomationsIcon, ChevronRightIcon } from '@/components/ui/icons';
 import { CreateAutomationForm } from './create-automation-form';
 import { actionLabel, triggerLabel } from './labels';
@@ -41,7 +40,7 @@ export default async function AutomationsPage({ params }: { params: Promise<{ wo
       <PageBody>
         <div className={canManage ? 'grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_380px] [&>:last-child]:xl:sticky [&>:last-child]:xl:top-4' : ''}>
           <section>
-            <SectionHeader title="All automations" count={automations.length > 0 ? `${enabledCount} of ${automations.length} enabled` : undefined} />
+            <SectionHeader className="border-l-4 border-accent pl-3" title="All automations" count={automations.length > 0 ? `${enabledCount} of ${automations.length} enabled` : undefined} />
             {automations.length === 0 ? (
               <div className="mt-3 overflow-hidden rounded-xl border border-border bg-surface shadow-panel">
                 <EmptyState icon={<AutomationsIcon />} title="No automations yet" message={canManage ? 'Create one to act on new opportunities or health changes automatically.' : 'No automations have been set up in this workspace.'} />
@@ -91,12 +90,9 @@ export default async function AutomationsPage({ params }: { params: Promise<{ wo
           </section>
 
           {canManage && (
-            <Card className="p-4">
-              <SectionHeader title="New automation" description="Pick a trigger and what BRAYN does when it fires." />
-              <div className="mt-4">
-                <CreateAutomationForm workspaceId={workspaceId} />
-              </div>
-            </Card>
+            <Block title="New automation" description="Pick a trigger and what BRAYN does when it fires." bodyClassName="p-4">
+              <CreateAutomationForm workspaceId={workspaceId} />
+            </Block>
           )}
         </div>
       </PageBody>

@@ -4,7 +4,6 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { approveAiActionRequest, denyAiActionRequest } from '@/app/actions';
 import { Button } from '@/components/ui/button';
-import { CheckIcon, CloseIcon } from '@/components/ui/icons';
 import { useConfirm } from '@/components/ui/dialog';
 import { ErrorText } from '@/components/ui/alert';
 
@@ -55,11 +54,9 @@ export function AiActionDecisionButtons({
     <div className="mt-2 flex flex-col items-start gap-1">
       <div className="flex gap-2">
         <Button size="sm" variant="primary" disabled={pending !== null} loading={pending === 'approve'} onClick={() => decide('approve')}>
-          {pending !== 'approve' && <CheckIcon />}
           {pending === 'approve' ? 'Approving…' : 'Approve'}
         </Button>
         <Button size="sm" variant="danger" disabled={pending !== null} loading={pending === 'deny'} onClick={() => decide('deny')}>
-          {pending !== 'deny' && <CloseIcon />}
           {pending === 'deny' ? 'Denying…' : 'Deny'}
         </Button>
       </div>

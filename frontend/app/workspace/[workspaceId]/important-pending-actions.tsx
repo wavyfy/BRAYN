@@ -1,6 +1,5 @@
 import Link from 'next/link';
-import { Card } from '@/components/ui/card';
-import { SectionHeader } from '@/components/ui/section';
+import { Block } from '@/components/ui/section';
 import { EmptyState } from '@/components/ui/empty-state';
 import { ErrorText } from '@/components/ui/alert';
 import { RetryButton } from '@/components/retry-button';
@@ -34,12 +33,12 @@ export function ImportantPendingActions({
   showCustomerLinks: boolean;
 }) {
   return (
-    <Card className="p-5">
-      <SectionHeader
+    <Block
         title="Important pending actions"
         description="Opportunities your automations flagged for attention."
         count={notifications && notifications.total > 0 ? `${notifications.total} total` : undefined}
-      />
+        bodyClassName="px-5 py-2"
+    >
       {notifications === null ? (
         <div className="mt-4 flex flex-wrap items-center gap-3">
           <ErrorText>Could not load notifications.</ErrorText>
@@ -52,7 +51,7 @@ export function ImportantPendingActions({
           className="py-8"
         />
       ) : (
-        <ul className="mt-3 divide-y divide-border">
+        <ul className="divide-y divide-border">
           {notifications.items.map((notification) => (
             <li key={notification.id} className="flex items-start justify-between gap-3 py-2.5">
               <div className="min-w-0 space-y-0.5">
@@ -77,6 +76,6 @@ export function ImportantPendingActions({
           ))}
         </ul>
       )}
-    </Card>
+    </Block>
   );
 }

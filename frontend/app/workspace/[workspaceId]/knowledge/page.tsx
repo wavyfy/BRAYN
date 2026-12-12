@@ -1,12 +1,11 @@
 import Link from 'next/link';
 import { apiFetch, ApiError } from '@/lib/api';
-import { Card } from '@/components/ui/card';
 import { KnowledgeIcon } from '@/components/ui/icons';
 import { ApiErrorState } from '@/components/api-error-state';
 import { PageBody, PageHeader } from '@/components/ui/page-header';
 import { StatusBadge, type BadgeTone } from '@/components/ui/status-badge';
 import { EmptyState } from '@/components/ui/empty-state';
-import { SectionHeader } from '@/components/ui/section';
+import { Block, SectionHeader } from '@/components/ui/section';
 import { formatDateTime, formatRelative } from '@/lib/format';
 import { CreateEntryForm } from './create-entry-form';
 import { KnowledgeDocumentList, UploadDocumentForm } from './knowledge-documents';
@@ -64,6 +63,7 @@ export default async function KnowledgePage(props: {
         <div className={canManage ? 'grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_400px] [&>:last-child]:xl:sticky [&>:last-child]:xl:top-4' : ''}>
           <section>
             <SectionHeader
+              className="border-l-4 border-accent pl-3"
               title="Entries"
               count={entries.length > 0 ? (type ? `${entries.length} ${type === 'policy' ? (entries.length === 1 ? 'policy' : 'policies') : 'knowledge'}` : `${entries.length - policies} knowledge · ${policies} polic${policies === 1 ? 'y' : 'ies'}`) : undefined}
             />
@@ -131,6 +131,7 @@ export default async function KnowledgePage(props: {
             {uploads && (
             <div className="mt-10">
               <SectionHeader
+                className="border-l-4 border-accent pl-3"
                 title="Documents"
                 count={documents && documents.length > 0 ? `${documents.length} ${documents.length === 1 ? 'file' : 'files'}` : undefined}
                 description="Uploaded files BRAYN can search as background knowledge. Documents never act as policies."
@@ -154,19 +155,13 @@ export default async function KnowledgePage(props: {
 
           {canManage && (
             <div className="space-y-6">
-              <Card className="p-4">
-                <SectionHeader title="New entry" description="Knowledge describes your business; policies are rules BRAYN must respect." />
-                <div className="mt-4">
-                  <CreateEntryForm workspaceId={workspaceId} />
-                </div>
-              </Card>
+              <Block title="New entry" description="Knowledge describes your business; policies are rules BRAYN must respect." bodyClassName="p-4">
+                <CreateEntryForm workspaceId={workspaceId} />
+              </Block>
               {uploads && (
-              <Card className="p-4">
-                <SectionHeader title="Upload document" description="BRAYN extracts the text and keeps it as searchable knowledge." />
-                <div className="mt-4">
-                  <UploadDocumentForm workspaceId={workspaceId} />
-                </div>
-              </Card>
+              <Block title="Upload document" description="BRAYN extracts the text and keeps it as searchable knowledge." bodyClassName="p-4">
+                <UploadDocumentForm workspaceId={workspaceId} />
+              </Block>
               )}
             </div>
           )}

@@ -29,6 +29,7 @@ const config: Config = {
         danger: token('danger'),
         info: token('info'),
         focus: token('focus'),
+        scrim: token('scrim'),
         ink: token('ink'),
         'ink-foreground': token('ink-foreground'),
         'ink-muted': token('ink-muted'),
