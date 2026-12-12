@@ -28,6 +28,7 @@ const WEBHOOK_SECRET = 'test-webhook-secret';
 const ENV: Record<string, string> = {
   CLERK_SECRET_KEY: 'test-secret',
   BRAYN_BILLING_PAYMENTS: 'test',
+  BRAYN_ENV: 'development',
   BRAYN_BILLING_ENFORCEMENT: 'false',
   RAZORPAY_KEY_ID: `rzp_test_${randomUUID()}`,
   RAZORPAY_KEY_SECRET: 'test-key-secret',
@@ -61,7 +62,7 @@ const razorpayFetch = vi.fn(async (url: string, init: { method: string; body?: s
   }
   const [, , id, action] = path.split('/');
   const row = remote.get(id!)!;
-  if (action === 'cancel' && paidOnCancel.has(id!)) return reply({ ...row, status: 'cancelled', paid_count: 1 });
+  if (action === 'cancel' && paidOnCancel.has(id!)) return reply(Object.assign(row, { status: 'cancelled', paid_count: 1 }));
   const stall = stalls.shift();
   if (stall && init.method === 'GET') {
     // What Razorpay would have said when the request arrived, delivered late.
@@ -338,7 +339,16 @@ describe('Billing (HTTP, real guard and database, stubbed Razorpay)', { timeout:
     expect(await view(w)).toMatchObject({ subscription: { source: 'complimentary' } });
   });
 
-  it('never gives access for a test payment in production', async () => {
+  it('flags a payment that lands while the owner is cancelling an unpaid checkout', async () => {
+    const w = await workspace();
+    await billing(w, 'POST', '/checkout', { tier: 'starter', interval: 'monthly' });
+    paidOnCancel.add(await subscriptionId(w.id));
+    expect((await billing(w, 'POST', '/cancel')).statusCode).toBe(204);
+    const audit = await db.client.select().from(billingAuditLog).where(eq(billingAuditLog.workspaceId, w.id));
+    expect(audit.map((row) => row.action)).toContain('payment_without_access');
+  });
+
+  it('gives no access for a test payment unless the deployment is marked as development', async () => {
     const w = await workspace();
     await billing(w, 'POST', '/checkout', { tier: 'starter', interval: 'monthly' });
     const id = await subscriptionId(w.id);
@@ -349,7 +359,7 @@ describe('Billing (HTTP, real guard and database, stubbed Razorpay)', { timeout:
     const config = app.get(ConfigService);
     const real = config.get.bind(config);
     const spy = vi.spyOn(config, 'get').mockImplementation(((key: string, options?: object) =>
-      key === 'NODE_ENV' ? 'production' : real(key, options as never)) as never);
+      key === 'BRAYN_ENV' ? undefined : real(key, options as never)) as never);
     expect(await tier()).toBeNull();
     spy.mockRestore();
   });

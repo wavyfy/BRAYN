@@ -123,9 +123,9 @@ export class BillingService {
   async entitledTier(workspaceId: string): Promise<Tier | null> {
     const row = await this.liveSubscription(this.database.client, workspaceId);
     if (!row || !ENTITLED.includes(row.status)) return null;
-    // shortcut: this build can only take test money, so a paid row counts only where test payments are switched on and
-    // never in production. Store the mode on the row before live payments exist.
-    const testOnly = this.razorpay.enabled && this.config.get('NODE_ENV', { infer: true }) !== 'production';
+    // shortcut: this build can only take test money, so a paid row counts only where test payments are switched on in a
+    // deployment explicitly marked as development. Store the mode on the row before live payments exist.
+    const testOnly = this.razorpay.enabled && this.config.get('BRAYN_ENV', { infer: true }) === 'development';
     if (row.source === 'razorpay' && !testOnly) return null;
     if (row.source === 'complimentary' && (!row.expiresAt || row.expiresAt <= new Date())) return null;
     return row.tier;
@@ -202,7 +202,11 @@ export class BillingService {
         await this.razorpay.cancelSubscription(live.providerSubscriptionId!, true);
         await this.update(db, live.id, { cancelAtPeriodEnd: true });
       } else if (!ENDED.includes(remote.status)) {
-        await this.razorpay.cancelSubscription(live.providerSubscriptionId!, false);
+        const cancelled = await this.razorpay.cancelSubscription(live.providerSubscriptionId!, false);
+        // Charged between the question and the cancellation: nothing was given for it.
+        if ((cancelled.paid_count ?? 0) > (remote.paid_count ?? 0)) {
+          await this.auditUnappliedPayment(live, cancelled.paid_count!);
+        }
       }
     }
     // Recorded before the refresh, which can fail after Razorpay has already cancelled.

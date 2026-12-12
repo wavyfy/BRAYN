@@ -29,7 +29,7 @@ Merchants pay their AI provider directly with their own keys; BRAYN bills no AI 
   changed since before the fetch; one live subscription per workspace is enforced by a unique index.
 - Owner actions run one at a time per workspace in each server process. A checkout that loses the slot cancels the
   Razorpay subscription it created.
-- Razorpay subscriptions give access only where test payments are on and `NODE_ENV` is not `production`. Change this
+- Razorpay subscriptions give access only where test payments are on and `BRAYN_ENV` is `development`. Change this
   before live payments exist.
 - A `payment_without_access` row in `billing_audit_log` means Razorpay charged a subscription that gives no access.
   Nothing alerts on it yet: refund it from the Razorpay dashboard.
