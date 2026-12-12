@@ -4,6 +4,10 @@ Status: NOT run. Nothing here has been executed against Shopify. Needs explicit 
 
 ## Prerequisites
 1. A Shopify **development** store and a **development** app registration for BRAYN (never the production app). (approval)
+   `shopify.app.toml` in the repo root is the **production** app (production redirect URLs and compliance webhook). Link
+   the dev app to a separate config with `shopify app config link` (creates `shopify.app.<name>.toml`) and pass
+   `--config <name>` to every CLI command, so nothing is ever deployed to the production app. Shopify CLI is not
+   installed on the founder's machine yet.
 2. Backend on a dev deployment with a **disposable** database. `SHOPIFY_WEB_PIXEL_ENABLED=true` on that backend only; `BACKEND_URL` must be the public HTTPS URL of that backend. (approval — config change)
 3. Add `write_pixels,read_customer_events` to `scopes` in `shopify.app.toml` (NOT done in this branch — provider scopes were left untouched on purpose) and run `shopify app deploy` of this extension to the dev app only; the CLI adds the extension `uid`. The deployed `scopes` must match what the backend requests at OAuth (`SHOPIFY_OAUTH_SCOPES` + pixel scopes when the flag is on). (approval — Shopify registration/scopes)
 4. Install (or reinstall, to re-consent to the new scopes) the dev app on the dev store through BRAYN's Connect Shopify flow.
@@ -25,6 +29,11 @@ Status: NOT run. Nothing here has been executed against Shopify. Needs explicit 
 | 12 | Uninstall | App uninstall -> pixel token revoked (old token gets 401), pixel gone from Customer events; reinstall -> NEW token |
 | 13 | Token not in logs | Search the backend + Render logs for the token value: absent |
 | 14 | Existing merchants untouched | A second pre-existing workspace with a snippet is unchanged until its owner clicks the switch |
+| 15 | Re-authorisation | Turn the pixel off, then reconnect Shopify: the pixel stays off (no auto-provision) |
+| 16 | Kill switch | Set `SHOPIFY_WEB_PIXEL_ENABLED=false` with the pixel on: pixel events get 401, the snippet counts again, the card still offers "Turn off pixel" |
+| 17 | Request Origin | Record the `Origin` header the strict sandbox sends. If stable, bind it on the pixel route; otherwise keep the documented quota-abuse risk |
+| 18 | Admin API shapes | `WebPixelInput.settings` as an object vs a JSON string; `webPixelUpdate` on a deleted id returns a `NOT_FOUND` user error (then the code re-creates) or a top-level error |
+| 19 | Least privilege | Whether `read_customer_events` is actually required; drop it if not |
 
 ## Known limits to record, not fix
 - The pixel token is public by nature: it proves a caller knows the token, **not** that Shopify sent the event. Stored events carry `authenticity: unverified_public_token`. Rotate by turning the pixel off and on.
