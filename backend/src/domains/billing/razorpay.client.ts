@@ -82,6 +82,10 @@ export class RazorpayClient {
     return page.items;
   }
 
+  getInvoice(id: string): Promise<RazorpayInvoice> {
+    return this.request('GET', `/invoices/${encodeURIComponent(id)}`);
+  }
+
   /** Every attempt to pay an invoice's order, including authorised payments that were never captured. */
   async listOrderPayments(orderId: string): Promise<{ id: string; status: string; amount: number }[]> {
     const page = await this.request<{ items: { id: string; status: string; amount: number }[] }>(

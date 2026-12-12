@@ -58,6 +58,7 @@ const razorpayFetch = vi.fn(async (url: string, init: { method: string; body?: s
     remote.set(id, row);
     return reply(row);
   }
+  if (path.startsWith('/invoices/')) return reply({ id: path.split('/')[2], subscription_id: path.split('/')[2]!.slice(4), status: 'issued', amount: 1000 });
   if (path.startsWith('/orders/')) return reply({ items: orderPayments.get(path.split('/')[2]!.slice(6)) ?? [] });
   if (path.startsWith('/invoices')) {
     const sub = path.split('=')[1]!;
@@ -372,10 +373,20 @@ describe('Billing (HTTP, real guard and database, stubbed Razorpay)', { timeout:
       { id: `pay_failed_${id}`, status: 'failed', amount: 1000 },
       { id: `pay_held_${id}`, status: 'authorized', amount: 1000 },
     ]);
-    expect((await webhook(id, 'payment.authorized')()).statusCode).toBe(200);
+    // A real payment event names the invoice, not the subscription.
+    const body = JSON.stringify({ event: 'payment.authorized', payload: { payment: { entity: { id: `pay_held_${id}`, invoice_id: `inv_${id}` } } } });
+    const signature = createHmac('sha256', WEBHOOK_SECRET).update(body).digest('hex');
+    const delivered = await app.inject({
+      method: 'POST',
+      url: '/billing/webhooks/razorpay',
+      headers: { 'content-type': 'application/json', 'x-razorpay-signature': signature },
+      payload: body,
+    });
+    expect(delivered.statusCode).toBe(200);
+    expect(await flags()).toHaveLength(1);
+    // Later events and an operator reconcile find the same payment and add nothing.
     expect((await webhook(id, 'subscription.cancelled')()).statusCode).toBe(200);
-    const reconciled = await call(ADMIN_SECRET, 'POST', '/internal/billing/reconcile');
-    expect(reconciled.json().flagged).toBeGreaterThanOrEqual(1);
+    expect((await call(ADMIN_SECRET, 'POST', '/internal/billing/reconcile')).statusCode).toBe(200);
     expect((await flags()).map((row) => row.detail)).toEqual([
       { providerSubscriptionId: id, paymentId: `pay_held_${id}`, status: 'authorized', amount: 1000 },
     ]);

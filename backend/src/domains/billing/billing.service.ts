@@ -263,11 +263,17 @@ export class BillingService {
    */
   async handleWebhook(rawBody: Buffer, signature: string | undefined) {
     if (!this.razorpay.verifyWebhook(rawBody, signature)) throw new UnauthenticatedError('Invalid webhook signature.');
-    let subscriptionId: unknown;
+    let payload: { subscription?: { entity?: { id?: unknown } }; payment?: { entity?: { invoice_id?: unknown } } };
     try {
-      subscriptionId = JSON.parse(rawBody.toString('utf8'))?.payload?.subscription?.entity?.id;
+      payload = JSON.parse(rawBody.toString('utf8'))?.payload ?? {};
     } catch {
       throw new ValidationError('The webhook body is not JSON.');
+    }
+    let subscriptionId = payload.subscription?.entity?.id;
+    // Payment events name only the invoice; the invoice names the subscription.
+    const invoiceId = payload.payment?.entity?.invoice_id;
+    if (subscriptionId === undefined && typeof invoiceId === 'string') {
+      subscriptionId = (await this.razorpay.getInvoice(invoiceId)).subscription_id;
     }
     if (typeof subscriptionId !== 'string') return { received: true };
 
@@ -285,8 +291,9 @@ export class BillingService {
 
     // A superseded or ended subscription is not live, so it never takes the slot back.
     if (row.live) await this.refresh(row.id);
-    // A row that ended without ever having a paid period: money taken on it bought nothing.
-    else if (!row.currentPeriodEnd) await this.flagHeldPayments(row);
+    // A row that ended, now or before, without ever having a paid period: money taken on it bought nothing.
+    const [now] = await db.select().from(billingSubscriptions).where(eq(billingSubscriptions.id, row.id));
+    if (now && !now.live && !now.currentPeriodEnd) await this.flagHeldPayments(now);
     await db.insert(billingWebhookEvents).values({ eventId: key }).onConflictDoNothing();
     return { received: true };
   }
