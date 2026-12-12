@@ -13,7 +13,7 @@ const redeemSchema = z.strictObject({ code: z.string().trim().min(16).max(64) })
 /** Set by the guard from the authenticated caller and the checked route, never from the request body. */
 const caller = () => {
   const context = RequestContext.get()!;
-  // Lower case: the database matches a uuid in any case, the lock key and coupon list compare text.
+  // Lower case: the database matches a uuid in any case, the coupon list compares text.
   return { workspaceId: context.workspaceId!.toLowerCase(), actor: context.actorUserId! };
 };
 

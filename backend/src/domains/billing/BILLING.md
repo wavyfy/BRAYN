@@ -25,6 +25,8 @@ Merchants pay their AI provider directly with their own keys; BRAYN bills no AI 
 - Access: `active` or `pending` (Razorpay retrying a failed charge). `halted`, `paused`, `cancelled` give none.
 - Cancelling an active subscription takes effect at the end of the paid period.
 - A webhook only triggers a fresh fetch from Razorpay; "Refresh status" and `reconcile` do the same by hand.
+- No lock or database connection is held while Razorpay is called. A fetched state is written only if the row has not
+  changed since before the fetch; one live subscription per workspace is enforced by a unique index.
 - Payment history is read from Razorpay, not stored. Every change is written to `billing_audit_log`.
 - Nothing here blocks reading data, ingestion, erasure, redaction or disconnecting.
 

@@ -39,6 +39,8 @@ const ENV: Record<string, string> = {
 /** A stand-in for Razorpay's API: just enough state to drive a subscription through its life. */
 const remote = new Map<string, { id: string; status: string; current_end: number | null; short_url: string }>();
 const calls: string[] = [];
+/** Each entry delays one subscription fetch until it resolves. */
+const stalls: (() => Promise<unknown>)[] = [];
 const razorpayFetch = vi.fn(async (url: string, init: { method: string; body?: string }) => {
   const path = url.replace('https://api.razorpay.com/v1', '');
   calls.push(`${init.method} ${path}`);
@@ -56,6 +58,13 @@ const razorpayFetch = vi.fn(async (url: string, init: { method: string; body?: s
   }
   const [, , id, action] = path.split('/');
   const row = remote.get(id!)!;
+  const stall = stalls.shift();
+  if (stall && init.method === 'GET') {
+    // What Razorpay would have said when the request arrived, delivered late.
+    const then = { ...row };
+    await stall();
+    return reply(then);
+  }
   if (action === 'cancel' && !JSON.parse(init.body!).cancel_at_cycle_end) row.status = 'cancelled';
   return reply(row);
 });
@@ -88,7 +97,10 @@ describe('Billing (HTTP, real guard and database, stubbed Razorpay)', { timeout:
     await app.getHttpAdapter().getInstance().ready();
   });
 
-  beforeEach(() => calls.splice(0));
+  beforeEach(() => {
+    calls.splice(0);
+    stalls.splice(0);
+  });
 
   afterAll(async () => {
     if (workspaceIds.length) {
@@ -237,15 +249,64 @@ describe('Billing (HTTP, real guard and database, stubbed Razorpay)', { timeout:
     expect(await view(w)).toMatchObject({ subscription: { status: 'active', cancelAtPeriodEnd: true } });
   });
 
-  it('lets one billing change per workspace run, whatever the case of the id, and turns the rest away', async () => {
+  it('keeps one live subscription however many checkouts race, whatever the case of the id', async () => {
     const w = await workspace();
     const upper = { ...w, id: w.id.toUpperCase() };
     const results = await Promise.all(
       [w, upper, w, upper, w, upper].map((target) => billing(target, 'POST', '/checkout', { tier: 'starter', interval: 'monthly' })),
     );
     expect(results.every((r) => r.statusCode === 201 || r.statusCode === 409)).toBe(true);
-    expect(results.some((r) => r.statusCode === 201)).toBe(true);
-    expect(calls.filter((c) => c === 'POST /subscriptions')).toHaveLength(1);
+    const urls = new Set(results.filter((r) => r.statusCode === 201).map((r) => r.json().checkoutUrl));
+    expect(urls.size).toBe(1);
+    const rows = await db.client.select().from(billingSubscriptions).where(eq(billingSubscriptions.workspaceId, w.id));
+    expect(rows.filter((row) => row.live)).toHaveLength(1);
+  });
+
+  it('accepts webhooks that arrive together', async () => {
+    const w = await workspace();
+    await billing(w, 'POST', '/checkout', { tier: 'starter', interval: 'monthly' });
+    const id = await subscriptionId(w.id);
+    remote.get(id)!.status = 'active';
+    const events = ['subscription.authenticated', 'subscription.activated', 'subscription.charged'];
+    const results = await Promise.all(events.map((event) => webhook(id, event)()));
+    expect(results.map((r) => r.statusCode)).toEqual([200, 200, 200]);
+    expect(await view(w)).toMatchObject({ subscription: { status: 'active' } });
+  });
+
+  it('never lets a slow, older answer overwrite a newer one', async () => {
+    const w = await workspace();
+    await billing(w, 'POST', '/checkout', { tier: 'starter', interval: 'monthly' });
+    const id = await subscriptionId(w.id);
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    stalls.push(() => held);
+    const slow = webhook(id, 'subscription.authenticated')();
+    await vi.waitFor(() => expect(calls).toContain(`GET /subscriptions/${id}`));
+
+    remote.get(id)!.status = 'active';
+    expect((await webhook(id, 'subscription.activated')()).statusCode).toBe(200);
+    release();
+    expect((await slow).statusCode).toBe(200);
+    expect(await view(w)).toMatchObject({ subscription: { status: 'active' } });
+  });
+
+  it('does not let workspaces waiting on the provider stop anyone else', async () => {
+    const stuck = [await workspace(), await workspace(), await workspace(), await workspace()];
+    const other = await workspace();
+    for (const w of [...stuck, other]) await billing(w, 'POST', '/checkout', { tier: 'starter', interval: 'monthly' });
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    stalls.push(...stuck.map(() => () => held));
+    calls.splice(0);
+    const waiting = stuck.map((w) => billing(w, 'POST', '/sync'));
+    await vi.waitFor(() => expect(calls.filter((c) => c.startsWith('GET /subscriptions/'))).toHaveLength(4));
+
+    const id = await subscriptionId(other.id);
+    remote.get(id)!.status = 'active';
+    expect((await webhook(id, 'subscription.activated')()).statusCode).toBe(200);
+    expect((await billing(other, 'POST', '/cancel')).statusCode).toBe(204);
+    release();
+    expect((await Promise.all(waiting)).map((r) => r.statusCode)).toEqual([204, 204, 204, 204]);
   });
 
   it('refuses a tier or interval with no configured price', async () => {
