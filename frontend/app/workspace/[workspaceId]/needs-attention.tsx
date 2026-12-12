@@ -1,6 +1,5 @@
 import Link from 'next/link';
-import { Card } from '@/components/ui/card';
-import { SectionHeader } from '@/components/ui/section';
+import { Block } from '@/components/ui/section';
 import { StatusDot } from '@/components/ui/status-badge';
 import { EmptyState } from '@/components/ui/empty-state';
 import { ArrowRightIcon } from '@/components/ui/icons';
@@ -25,11 +24,7 @@ export function NeedsAttention({
   if (insights.length === 0 && dashboard.customersCount === 0) return null;
 
   return (
-    <Card className="p-5">
-      <SectionHeader
-        title="Needs attention"
-        count={insights.length > 0 ? String(insights.length) : undefined}
-      />
+    <Block title="Needs attention" count={insights.length > 0 ? String(insights.length) : undefined} bodyClassName="px-5 py-2">
       {insights.length === 0 ? (
         <EmptyState
           title="All clear"
@@ -37,7 +32,7 @@ export function NeedsAttention({
           className="py-8"
         />
       ) : (
-        <ol className="mt-3 divide-y divide-border">
+        <ol className="divide-y divide-border">
           {insights.map((insight, index) => {
             const href =
               insight.target === 'integrations'
@@ -70,6 +65,6 @@ export function NeedsAttention({
           })}
         </ol>
       )}
-    </Card>
+    </Block>
   );
 }

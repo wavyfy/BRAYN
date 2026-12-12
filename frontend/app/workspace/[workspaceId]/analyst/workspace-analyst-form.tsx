@@ -9,6 +9,11 @@ import { Textarea } from '@/components/ui/textarea';
 import { ErrorText } from '@/components/ui/alert';
 import { Skeleton } from '@/components/ui/skeleton';
 import { AnswerMarkdown } from '../customers/[canonicalCustomerId]/answer-markdown';
+import { SparkIcon } from '@/components/ui/icons';
+
+function Key({ children }: { children: string }) {
+  return <kbd className="rounded border border-b-2 border-border-strong bg-subtle px-1.5 font-sans text-[11px] font-medium text-foreground">{children}</kbd>;
+}
 
 /** Used when the workspace has no entries yet: they map to what the analyst is always given without a customer, the Knowledge & Policy Store. */
 const FALLBACK_SUGGESTIONS = [
@@ -121,8 +126,8 @@ export function WorkspaceAnalystForm({
       <div aria-live="polite" className="flex flex-1 flex-col">
         {!started && (
           <section className="flex flex-1 flex-col items-center justify-center py-8 text-center">
-            <span aria-hidden className="mb-4 inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-ink text-lg font-semibold text-ink-foreground shadow-raised">
-              B
+            <span aria-hidden className="mb-4 inline-flex h-14 w-14 items-center justify-center rounded-full bg-accent text-accent-foreground ring-8 ring-accent/15">
+              <SparkIcon className="h-7 w-7" />
             </span>
             <h2 className="font-display text-[28px] font-medium leading-9 tracking-[-0.01em] text-foreground">What would you like to know?</h2>
             <p className="mt-2 max-w-xl text-[14px] leading-6 text-muted-foreground">
@@ -173,8 +178,8 @@ export function WorkspaceAnalystForm({
                   <p className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-accent-soft px-4 py-2.5 text-[14px] leading-6 text-foreground [overflow-wrap:anywhere]">{turn.question}</p>
                 </div>
                 <div className="flex gap-3">
-                  <span aria-hidden className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-ink text-xs font-semibold text-ink-foreground">
-                    B
+                  <span aria-hidden className="mt-0.5 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent text-accent-foreground">
+                    <SparkIcon />
                   </span>
                   <div className="min-w-0 flex-1">
                     <p className="text-xs font-medium text-muted-foreground">BRAYN analysis</p>
@@ -245,7 +250,10 @@ export function WorkspaceAnalystForm({
         <div className="flex items-center justify-between gap-3 px-2 pb-1">
           <p className="text-xs text-muted-foreground">
             <span className="tabular-nums">{question.length}/2000</span>
-            <span className="max-sm:hidden"> · Enter to send, Shift+Enter for a new line</span>
+            <span className="max-sm:hidden">
+              {' · '}
+              <Key>Enter</Key> to send · <Key>Shift</Key> + <Key>Enter</Key> for a new line
+            </span>
           </p>
           <Button type="submit" size="sm" className="rounded-full px-4" disabled={pending || !question.trim()} aria-label="Ask BRAYN">
             {pending ? 'Analyzing…' : 'Ask BRAYN ↑'}

@@ -537,16 +537,17 @@ describe('CustomerDetailPage — layout', () => {
     vi.clearAllMocks();
   });
 
-  it('puts Ask BRAYN first in the main column and the long Activity list in the side rail', async () => {
+  it('floats Ask BRAYN behind its own button and keeps the long Activity list in the side rail', async () => {
     render(await renderPage(baseCustomer));
     const ask = document.getElementById('ask-brayn')!;
     const side = screen.getByRole('complementary', { name: 'Customer context' });
     expect(ask).toBeTruthy();
     expect(side.contains(ask)).toBe(false);
+    expect(screen.getByRole('button', { name: 'Open Ask BRAYN' }).getAttribute('popovertarget')).toBe('ask-brayn');
     expect(side.contains(document.getElementById('activity'))).toBe(true);
     expect(side.contains(document.getElementById('opportunities'))).toBe(false);
     // The section index links to each block.
-    expect(screen.getByRole('navigation', { name: 'On this page' }).querySelectorAll('a').length).toBe(6);
+    expect(screen.getByRole('navigation', { name: 'On this page' }).querySelectorAll('a').length).toBe(5);
   });
 });
 

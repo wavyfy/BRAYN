@@ -1,6 +1,8 @@
+import type { ReactNode } from 'react';
 import { apiFetch, ApiError } from '@/lib/api';
 import { ApiErrorState } from '@/components/api-error-state';
 import { StatusBadge } from '@/components/ui/status-badge';
+import { AskIcon } from '@/components/ui/icons';
 import { SectionError } from './section-error';
 import { Avatar } from '@/components/ui/avatar';
 import { Metric } from '@/components/ui/metric';
@@ -70,12 +72,34 @@ function When({ value }: { value: string | null }) {
   return <span title={formatDateTime(value)}>{formatRelative(value)}</span>;
 }
 
+/** A labelled cluster of related panels, so the page reads as three jobs rather than one long list. */
+function Group({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="space-y-4">
+      <p className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-foreground">
+        <span aria-hidden className="h-4 w-1 rounded-full bg-accent" />
+        {label}
+      </p>
+      {children}
+    </div>
+  );
+}
+
+/** One page section: a tinted title bar over its own surface. */
+function Panel({ id, title, count, action, children }: { id?: string; title: string; count?: ReactNode; action?: ReactNode; children: ReactNode }) {
+  return (
+    <section id={id} className="scroll-mt-4 overflow-hidden rounded-2xl border border-border-strong bg-surface shadow-raised">
+      <SectionHeader title={title} count={count} action={action} className="min-h-12 border-b border-border-strong bg-subtle px-4 py-2" />
+      <div className="p-4">{children}</div>
+    </section>
+  );
+}
+
 /**
  * Doc19 Phase 8 / doc11 Customer Intelligence View — a customer intelligence
- * workspace. Identity + key metrics lead; the main column holds Ask BRAYN
- * first, then what BRAYN found and what to do (opportunities, summary); the
- * side rail holds the long reference blocks (risk, the scrolling activity and
- * website-behaviour journey, memory, preferences).
+ * workspace. Identity + key metrics lead; the main column groups what to do
+ * now and what is known about the customer; the side rail holds risk and
+ * activity; Ask BRAYN floats over the page.
  */
 export default async function CustomerDetailPage({
   params,
@@ -183,7 +207,6 @@ export default async function CustomerDetailPage({
       <nav aria-label="On this page" className="mx-auto max-w-[1280px] px-6 pb-4 lg:px-8">
         <ul className="flex flex-wrap gap-1.5 text-[13px]">
           {[
-            ['ask-brayn', 'Ask BRAYN'],
             ['opportunities', 'Opportunities'],
             ['summary', 'Summary'],
             ['risk', 'Risk & engagement'],
@@ -202,37 +225,14 @@ export default async function CustomerDetailPage({
         </ul>
       </nav>
 
-      <div className="mx-auto grid max-w-[1280px] grid-cols-1 items-start gap-6 px-6 pb-10 lg:grid-cols-[minmax(0,1fr)_380px] lg:gap-8 lg:px-8">
-        {/* Main column — ask first, then what BRAYN found and what to do about it. */}
-        <div className="min-w-0 space-y-8">
-          <section aria-labelledby="ask-brayn-heading" id="ask-brayn" className="scroll-mt-4">
-            {aiAvailable ? (
-              <div className="rounded-2xl ring-2 ring-ink/25 shadow-raised">
-                <AskBraynCard
-                  workspaceId={workspaceId}
-                  canonicalCustomerId={canonicalCustomerId}
-                  context={{
-                    customerName: name,
-                    healthCalculated: health !== null,
-                    openOpportunities: opportunitiesResult.ok ? opportunities.length : null,
-                    activeRecommendations: recommendationsResult.ok ? recommendations.length : null,
-                  }}
-                />
-              </div>
-            ) : (
-              <>
-                <h2 id="ask-brayn-heading" className="mb-2 text-sm font-semibold text-foreground">
-                  Ask BRAYN
-                </h2>
-                <AiUnavailableNotice workspaceId={workspaceId} status={aiStatus} compact />
-              </>
-            )}
-          </section>
+      <div className="mx-auto grid max-w-[1280px] grid-cols-1 items-start gap-8 px-6 pb-28 lg:grid-cols-[minmax(0,1fr)_380px] lg:px-8">
+        {/* Main column — what to do about this customer first, then what we know about them. */}
+        <div className="min-w-0 space-y-10">
+          <Group label="Act now">
+            <NextBestAction opportunities={opportunities} recommendations={recommendations} />
 
-          <NextBestAction opportunities={opportunities} recommendations={recommendations} />
-
-          <section id="opportunities" className="scroll-mt-4">
-            <SectionHeader
+            <Panel
+              id="opportunities"
               title="Revenue opportunities"
               count={opportunitiesResult.ok && opportunities.length > 0 ? `${opportunities.length} open` : undefined}
               action={
@@ -241,8 +241,7 @@ export default async function CustomerDetailPage({
                   <DetectOpportunitiesButton workspaceId={workspaceId} canonicalCustomerId={canonicalCustomerId} />
                 </>
               }
-            />
-            <div className="mt-3">
+            >
               {!opportunitiesResult.ok ? (
                 <SectionError what="Opportunities" message={opportunitiesResult.message} />
               ) : (
@@ -256,64 +255,88 @@ export default async function CustomerDetailPage({
                   />
                 </>
               )}
-            </div>
-          </section>
+            </Panel>
+          </Group>
 
-          <section id="summary" className="scroll-mt-4">
-            <SectionHeader
+          <Group label="About this customer">
+            <Panel
+              id="summary"
               title="Summary"
               action={aiAvailable ? <RefreshSummaryButton workspaceId={workspaceId} canonicalCustomerId={canonicalCustomerId} hasSummary={summaryResult.ok && Boolean(summaryResult.data.summary)} /> : undefined}
-            />
-            <div className="mt-3">
-              {summaryResult.ok ? (
-                <div className="rounded-xl border border-border bg-surface shadow-panel">
-                  <CustomerSummary view={summaryResult.data} />
-                </div>
-              ) : (
-                <SectionError what="Summary" message={summaryResult.message} />
-              )}
-            </div>
-          </section>
-        </div>
+            >
+              {summaryResult.ok ? <CustomerSummary view={summaryResult.data} /> : <SectionError what="Summary" message={summaryResult.message} />}
+            </Panel>
 
-        {/* Side rail — the long, reference-style blocks: risk, the activity and website-behaviour journey (scrolls inside its card), memory, preferences. */}
-        <aside aria-label="Customer context" className="min-w-0 space-y-6">
-          <section id="risk" className="scroll-mt-4">
-            <SectionHeader title="Risk & engagement" action={<RecalculateHealthButton workspaceId={workspaceId} canonicalCustomerId={canonicalCustomerId} />} />
-            <div className="mt-3 rounded-xl border border-border bg-surface p-4 shadow-panel">
-              <RiskEngagement health={health} history={historyResult.ok ? historyResult.data : []} />
-            </div>
-          </section>
-
-          <section id="activity" className="scroll-mt-4">
-            <SectionHeader title="Activity" count={activity.length > 0 ? activity.length : undefined} />
-            <div className="mt-3 max-h-[32rem] overflow-y-auto rounded-xl border border-border bg-surface p-4 shadow-panel [scrollbar-gutter:stable]" tabIndex={0} role="region" aria-label="Activity timeline">
-              <ActivityTimeline activity={activity} />
-            </div>
-          </section>
-
-          <section id="memory" className="scroll-mt-4">
-            <SectionHeader title="Memory" count={memoryResult.ok && memoryResult.data.length > 0 ? memoryResult.data.length : undefined} />
-            <div className="mt-3">
+            <Panel id="memory" title="Memory" count={memoryResult.ok && memoryResult.data.length > 0 ? memoryResult.data.length : undefined}>
               {memoryResult.ok ? (
                 <CustomerMemory workspaceId={workspaceId} canonicalCustomerId={canonicalCustomerId} entries={memoryResult.data} />
               ) : (
                 <SectionError what="Memory" message={memoryResult.message} />
               )}
-            </div>
-          </section>
+            </Panel>
 
-          <section>
-            <SectionHeader title="Preferences" count={preferencesResult.ok && preferencesResult.data.length > 0 ? preferencesResult.data.length : undefined} />
-            <div className="mt-3">
+            <Panel title="Preferences" count={preferencesResult.ok && preferencesResult.data.length > 0 ? preferencesResult.data.length : undefined}>
               {preferencesResult.ok ? (
                 <CustomerPreferences workspaceId={workspaceId} canonicalCustomerId={canonicalCustomerId} preferences={preferencesResult.data} />
               ) : (
                 <SectionError what="Preferences" message={preferencesResult.message} />
               )}
-            </div>
-          </section>
+            </Panel>
+          </Group>
+        </div>
+
+        {/* Side rail — reference material: risk, then the activity and website-behaviour journey (scrolls inside its panel). */}
+        <aside aria-label="Customer context" className="min-w-0">
+          <Group label="Health & history">
+            <Panel id="risk" title="Risk & engagement" action={<RecalculateHealthButton workspaceId={workspaceId} canonicalCustomerId={canonicalCustomerId} />}>
+              <RiskEngagement health={health} history={historyResult.ok ? historyResult.data : []} />
+            </Panel>
+
+            <Panel id="activity" title="Activity" count={activity.length > 0 ? activity.length : undefined}>
+              <div className="max-h-[32rem] overflow-y-auto [scrollbar-gutter:stable]" tabIndex={0} role="region" aria-label="Activity timeline">
+                <ActivityTimeline activity={activity} />
+              </div>
+            </Panel>
+          </Group>
         </aside>
+      </div>
+
+      {/* Ask BRAYN floats over the page. A native popover: no script, closes on Escape or an outside click, and keeps the conversation while closed. */}
+      <button
+        type="button"
+        popoverTarget="ask-brayn"
+        aria-label="Open Ask BRAYN"
+        className="fixed bottom-6 right-6 z-30 inline-flex h-14 items-center gap-2.5 rounded-full bg-accent pl-4 pr-5 text-[15px] font-semibold text-accent-foreground shadow-[0_10px_30px_-6px_rgb(var(--scrim)/0.5)] ring-4 ring-accent/25 transition hover:scale-105 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-focus"
+      >
+        <AskIcon className="h-5 w-5 translate-y-[1.5px]" />
+        <span className="leading-none">Ask BRAYN</span>
+      </button>
+      <div
+        id="ask-brayn"
+        popover="auto"
+        className="fixed inset-auto bottom-24 right-6 m-0 max-h-[min(640px,calc(100vh-8rem))] w-[min(420px,calc(100vw-3rem))] overflow-y-auto rounded-2xl border-2 border-accent bg-surface p-0 text-foreground shadow-[0_24px_60px_-12px_rgb(var(--scrim)/0.55)] backdrop:bg-scrim/45"
+      >
+        <section aria-labelledby="ask-brayn-heading">
+          {aiAvailable ? (
+            <AskBraynCard
+              workspaceId={workspaceId}
+              canonicalCustomerId={canonicalCustomerId}
+              context={{
+                customerName: name,
+                healthCalculated: health !== null,
+                openOpportunities: opportunitiesResult.ok ? opportunities.length : null,
+                activeRecommendations: recommendationsResult.ok ? recommendations.length : null,
+              }}
+            />
+          ) : (
+            <div className="p-4">
+              <h2 id="ask-brayn-heading" className="mb-2 text-sm font-semibold text-foreground">
+                Ask BRAYN
+              </h2>
+              <AiUnavailableNotice workspaceId={workspaceId} status={aiStatus} compact />
+            </div>
+          )}
+        </section>
       </div>
     </main>
   );
