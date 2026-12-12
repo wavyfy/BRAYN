@@ -93,8 +93,8 @@ function OpportunityRow({
         )}
       />
 
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
+      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+        <div className="min-w-[min(100%,16rem)] flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="text-[15px] font-semibold tracking-tight text-foreground">{label}</h3>
             <PriorityBadge priority={opportunity.priority} />
@@ -111,8 +111,8 @@ function OpportunityRow({
         </div>
 
         {opportunity.estimatedRevenue !== null && (
-          <div className="shrink-0 text-right">
-            <p className="text-lg font-semibold leading-tight tracking-tight tabular-nums text-foreground">
+          <div className="max-w-full text-right">
+            <p className="overflow-x-auto whitespace-nowrap text-lg font-semibold leading-tight tracking-tight tabular-nums text-foreground">
               {formatMoney(opportunity.estimatedRevenue)}
             </p>
             <p className="text-xs text-muted-foreground">Est. revenue</p>

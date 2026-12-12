@@ -170,7 +170,7 @@ export default async function WorkspacePage(props: { params: Promise<{ workspace
         <BriefingBand workspaceId={workspace.id} dashboard={dashboard} showCustomerLinks={showCustomerLinks} />
 
         <div>
-          <MetricStrip className="sm:grid-cols-2 lg:grid-cols-4">
+          <MetricStrip>
             <Metric label="Customers" value={dashboard.customersCount} />
             <Metric label="Orders" value={dashboard.commerce.ordersCount} />
             <Metric label="Order value" value={formatMoney(dashboard.commerce.totalSpent)} />
