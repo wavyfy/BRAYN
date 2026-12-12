@@ -26,7 +26,12 @@ export function NextBestAction({
       <p className="mt-3 font-display text-[22px] font-normal leading-8 [overflow-wrap:anywhere]">{text}</p>
       <p className="mt-3 text-[13px] leading-5 text-ink-muted">
         {opportunityTypeLabel(top.type)} · <span className="capitalize">{top.priority}</span> priority · {Math.round(top.confidence)}% confidence
-        {top.estimatedRevenue ? ` · est. revenue ${formatMoney(top.estimatedRevenue)}` : ''}
+        {top.estimatedRevenue ? (
+          <>
+            {' · '}
+            <span className="whitespace-nowrap">est. revenue {formatMoney(top.estimatedRevenue)}</span>
+          </>
+        ) : null}
       </p>
       <a href="#opportunities" className={`${signalActionClass} mt-4`}>
         See all opportunities

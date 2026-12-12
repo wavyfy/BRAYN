@@ -6,7 +6,7 @@ import { Metric, MetricStrip } from './metric';
 describe('Metric', () => {
   afterEach(cleanup);
 
-  it('keeps a large figure exactly as given while allowing wraps only after commas', () => {
+  it('keeps a large figure exactly as given, on one line', () => {
     const { container } = render(
       <MetricStrip>
         <Metric label="Order value" value="9,007,199,254,740,993.10" />
@@ -14,7 +14,7 @@ describe('Metric', () => {
     );
     expect(screen.getByText('Order value')).toBeTruthy();
     expect(container.querySelector('dd')?.textContent).toBe('9,007,199,254,740,993.10');
-    expect(container.querySelectorAll('wbr').length).toBe(5);
+    expect(container.querySelector('dd')?.className).toContain('whitespace-nowrap');
   });
 
   it('shows a short figure at the full size and a long one a step smaller', () => {
