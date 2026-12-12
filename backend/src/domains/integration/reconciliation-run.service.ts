@@ -6,6 +6,9 @@ import { integrationReconciliationRuns } from '../../database/schema/integration
 import { ConflictError, NotFoundError } from '../../common/errors/app-error';
 import { scrubSensitive } from '../../common/logging/scrub-sensitive';
 import type { IntegrationProvider } from './dto/connect-integration.schema';
+import { StructuredLoggerService } from '../../common/logging/structured-logger.service';
+
+const logger = new StructuredLoggerService();
 
 export type ReconciliationTrigger = 'scheduled' | 'sync_completion' | 'detected_inconsistency' | 'manual';
 
@@ -107,17 +110,31 @@ export class ReconciliationRunService {
    * unrepaired — doc 06 "Differences must be repairable without
    * corrupting canonical data," not that every run repairs everything.
    */
-  async completeReconciliationRun(runId: string) {
+  /** 'partial' when anything found stayed unrepaired, or any page was given up. Terminal: the next run can start. */
+  async completeReconciliationRun(runId: string, failedPages = 0) {
     const run = await this.getRunningRun(runId);
+    const status = failedPages > 0 || run.discrepanciesRepaired < run.discrepanciesFound ? 'partial' : 'succeeded';
 
     const [updated] = await this.database.client
       .update(integrationReconciliationRuns)
       .set({
-        status: run.discrepanciesRepaired < run.discrepanciesFound ? 'partial' : 'succeeded',
+        status,
         completedAt: new Date(),
+        ...(failedPages > 0 ? { error: `${failedPages} page(s) could not be applied after retries. Run reconciliation again.` } : {}),
       })
       .where(eq(integrationReconciliationRuns.id, runId))
       .returning();
+
+    if (status === 'partial') {
+      logger.event('warn', 'Reconciliation run finished partial', 'ReconciliationRunService', {
+        runId,
+        workspaceId: run.workspaceId,
+        integrationId: run.integrationId,
+        failedPages,
+        discrepanciesFound: run.discrepanciesFound,
+        discrepanciesRepaired: run.discrepanciesRepaired,
+      });
+    }
 
     return updated;
   }

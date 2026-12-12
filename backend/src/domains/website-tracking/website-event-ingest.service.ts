@@ -17,6 +17,7 @@ import { IdentityResolutionService } from '../identity-resolution/identity-resol
 import type { IngestWebsiteEventInput } from './dto/ingest-website-event.schema';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { ErasedIdentifierService, emailIdentifier } from '../commerce/erased-identifier.service';
+import { WEBSITE_LOCK_WAIT_MS } from '../../database/lock-wait';
 
 export type WebsiteEventIngestResult = { status: 'accepted' } | { status: 'duplicate' };
 
@@ -174,7 +175,8 @@ export class WebsiteEventIngestService {
     // signals carry personal data, so only they pay for the transaction + lock.
     const erased = identity
       ? await this.database.transaction(async (tx) => {
-          await this.erasedIdentifiers.lockShared(tx, workspaceId);
+          // 503 on timeout. The tracking script does not retry, so a timed-out identity event is lost (accepted risk).
+          await this.erasedIdentifiers.lockShared(tx, workspaceId, WEBSITE_LOCK_WAIT_MS);
           const isBlocked = await this.erasedIdentifiers.findBlocked(tx, workspaceId, [emailIdentifier(identity.email)]);
           const blocked = isBlocked(emailIdentifier(identity.email));
           await insertEvent(tx, blocked ? null : { email: identity.email, verified: identity.verified });
