@@ -1,4 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+
+const { apiFetch } = vi.hoisted(() => ({ apiFetch: vi.fn() }));
+vi.mock('./api', async () => ({ ...(await vi.importActual<typeof import('./api')>('./api')), apiFetch }));
+
+import { ApiError } from './api';
 import { billingUiEnabled, loadBillingView } from './billing';
 
 afterEach(() => vi.unstubAllEnvs());
@@ -13,24 +18,9 @@ describe('billing flag and view', () => {
     expect(billingUiEnabled()).toBe(true);
   });
 
-  it('is "not configured" unless a known demo state is asked for', () => {
-    for (const value of ['', 'paid', 'ACTIVE']) {
-      vi.stubEnv('BRAYN_BILLING_DEMO', value);
-      expect(loadBillingView()).toEqual({ state: 'not_configured' });
-    }
-    vi.stubEnv('BRAYN_BILLING_DEMO', 'past_due');
-    expect(loadBillingView()).toMatchObject({ state: 'simulated', status: 'past_due' });
-    vi.stubEnv('BRAYN_BILLING_DEMO', 'unavailable');
-    expect(loadBillingView()).toEqual({ state: 'unavailable' });
-  });
-
-  it('ignores the demo variable in any built deployment', () => {
-    for (const env of ['production', 'staging', '']) {
-      vi.stubEnv('NODE_ENV', env);
-      for (const value of ['active', 'past_due', 'inactive', 'unavailable']) {
-        vi.stubEnv('BRAYN_BILLING_DEMO', value);
-        expect(loadBillingView()).toEqual({ state: 'not_configured' });
-      }
-    }
+  it('reports a failed load as unavailable, not as "no subscription"', async () => {
+    apiFetch.mockRejectedValueOnce(new ApiError(500, 'INTERNAL_ERROR', 'x'));
+    await expect(loadBillingView('ws_1')).resolves.toBe('unavailable');
+    expect(apiFetch).toHaveBeenCalledWith('/api/v1/workspaces/ws_1/billing');
   });
 });

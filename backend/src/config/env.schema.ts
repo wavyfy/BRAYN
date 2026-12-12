@@ -62,9 +62,17 @@ export const envSchema = z.object({
   // Exactly 'true' | 'false'; anything else fails startup rather than guessing.
   SHOPIFY_CREDENTIAL_KEEPALIVE_ENABLED: z.enum(['true', 'false']).default('false'),
 
-  // Plan limits (domains/billing). OFF unless exactly 'true': deploying code never enables them. There are no plans yet,
-  // so ON would refuse every entitlement check.
+  // Billing (domains/billing). Razorpay, Test Mode only: there is no 'live' value, and a key id that is not
+  // `rzp_test_` is ignored. Both switches are OFF unless set exactly; deploying code never enables them.
+  BRAYN_BILLING_PAYMENTS: z.enum(['off', 'test']).default('off'),
   BRAYN_BILLING_ENFORCEMENT: z.enum(['true', 'false']).default('false'),
+  RAZORPAY_KEY_ID: z.string().optional(),
+  RAZORPAY_KEY_SECRET: z.string().optional(),
+  RAZORPAY_WEBHOOK_SECRET: z.string().optional(),
+  // JSON of prices and limits per tier, see .env.example. Unset or invalid: nothing can be bought.
+  BRAYN_BILLING_CATALOG: z.string().optional(),
+  // Operator-only secret for creating and revoking complimentary codes. Unset → those endpoints answer 503.
+  BRAYN_BILLING_ADMIN_SECRET: z.string().min(32).optional(),
 
   // AI provider — OpenAI (locked, doc 02 Pre-Implementation Decisions,
   // doc 12 AI Architecture). Optional, same convention as

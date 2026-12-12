@@ -1,6 +1,6 @@
 # Billing enforcement points
 
-Where `EntitlementService` will be called once plans exist. **None of these calls exist yet.** Paths are under `backend/src`.
+Where `EntitlementService` will be called. **None of these calls exist yet**, so turning enforcement on limits nothing. `checkLimit(workspaceId, limit, currentCount)` decides from the live subscription and `BRAYN_BILLING_CATALOG`. Paths are under `backend/src`.
 
 ## Rules
 

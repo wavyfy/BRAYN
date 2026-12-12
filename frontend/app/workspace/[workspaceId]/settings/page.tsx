@@ -47,6 +47,7 @@ export default async function SettingsPage(props: { params: Promise<{ workspaceI
   const canManage = role === 'owner' || role === 'admin';
   const byok = byokUiEnabled();
   const aiStatus = byok ? await loadAiProviderStatus(workspaceId) : null;
+  const billing = billingUiEnabled() && role === 'owner' ? await loadBillingView(workspace.id) : null;
 
   return (
     <main>
@@ -121,7 +122,7 @@ export default async function SettingsPage(props: { params: Promise<{ workspaceI
                 title="Plan and billing"
                 description="Your subscription and billing details."
               >
-                <BillingOverview view={role === 'owner' ? loadBillingView() : null} />
+                <BillingOverview workspaceId={workspace.id} view={billing} />
               </SectionGroup>
             )}
 
