@@ -49,7 +49,11 @@ export default async function AnalystPage({
       <PageHeader
         title="Ask BRAYN"
        
-        description="Merchant Business Analyst — answers from your knowledge, policies, documents and workspace counts, with sources."
+        description={
+          knowledgeUploadUiEnabled()
+            ? 'Merchant Business Analyst — answers from your knowledge, policies, documents and workspace counts, with sources.'
+            : 'Merchant Business Analyst — ask questions answered from your Knowledge & Policies.'
+        }
       />
       <PageBody>
         <div className="mx-auto max-w-3xl">
