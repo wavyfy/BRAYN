@@ -121,7 +121,7 @@ export default async function SettingsPage(props: { params: Promise<{ workspaceI
                 title="Plan and billing"
                 description="Your subscription and billing details."
               >
-                <BillingOverview view={loadBillingView()} canManage={canManage} />
+                <BillingOverview view={role === 'owner' ? loadBillingView() : null} />
               </SectionGroup>
             )}
 

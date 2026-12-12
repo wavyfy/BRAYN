@@ -7,7 +7,7 @@ describe('BillingOverview', () => {
   afterEach(cleanup);
 
   it('says nothing is set up and offers no action when there is no backend', () => {
-    render(<BillingOverview view={{ state: 'not_configured' }} canManage />);
+    render(<BillingOverview view={{ state: 'not_configured' }} />);
     expect(screen.getByText('Not configured')).toBeTruthy();
     expect(screen.getByText('No plans have been published yet.')).toBeTruthy();
     expect(screen.queryByRole('note')).toBeNull();
@@ -16,7 +16,7 @@ describe('BillingOverview', () => {
   });
 
   it('labels synthetic data as simulated', () => {
-    render(<BillingOverview view={{ state: 'simulated', status: 'past_due', planName: 'Demo plan A', availablePlans: ['Demo plan A'] }} canManage />);
+    render(<BillingOverview view={{ state: 'simulated', status: 'past_due', planName: 'Demo plan A', availablePlans: ['Demo plan A'] }} />);
     expect(screen.getByRole('note').textContent).toContain('Simulated');
     expect(screen.getByText('Payment overdue')).toBeTruthy();
     expect(screen.getByText('Current')).toBeTruthy();
@@ -24,13 +24,13 @@ describe('BillingOverview', () => {
   });
 
   it('shows a load error', () => {
-    render(<BillingOverview view={{ state: 'unavailable' }} canManage />);
+    render(<BillingOverview view={{ state: 'unavailable' }} />);
     expect(screen.getByText(/could not be loaded/)).toBeTruthy();
   });
 
-  it('hides details from other roles', () => {
-    render(<BillingOverview view={{ state: 'not_configured' }} canManage={false} />);
-    expect(screen.getByText(/Only owners and admins/)).toBeTruthy();
+  it('shows only the owner-only note when the page withholds the view', () => {
+    render(<BillingOverview view={null} />);
+    expect(screen.getByText(/Only the workspace owner/)).toBeTruthy();
     expect(screen.queryByText('Current plan')).toBeNull();
   });
 });

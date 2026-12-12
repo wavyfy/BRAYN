@@ -14,9 +14,13 @@ export type BillingView =
   | { state: 'unavailable' }
   | { state: 'simulated'; status: SubscriptionStatus; planName: string; availablePlans: string[] };
 
-/** Without a backend the only real answer is "not configured". BRAYN_BILLING_DEMO shows labelled synthetic states for visual review. */
+/**
+ * Without a backend the only real answer is "not configured". BRAYN_BILLING_DEMO shows labelled synthetic states for
+ * visual review under `next dev` only: any built deployment has NODE_ENV=production, so a stray variable does nothing.
+ */
 export function loadBillingView(): BillingView {
-  const demo = process.env.BRAYN_BILLING_DEMO;
+  const local = process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test';
+  const demo = local ? process.env.BRAYN_BILLING_DEMO : undefined;
   if (demo === 'unavailable') return { state: 'unavailable' };
   if (demo === 'active' || demo === 'past_due' || demo === 'inactive') {
     return { state: 'simulated', status: demo, planName: 'Demo plan A', availablePlans: ['Demo plan A', 'Demo plan B'] };

@@ -6,7 +6,7 @@ import { z } from 'zod';
  * Only variables tied to a locked technology decision (see
  * "29. BRAYN Technology Stack, Engineering Standards & Exclusions") are
  * defined here. Variables tied to an unresolved product/architecture
- * decision (cloud/region, billing) must not be added until that decision
+ * decision (cloud/region, billing provider) must not be added until that decision
  * is locked. AI provider/model policy is locked (doc 02 Pre-Implementation
  * Decisions, Resolved) — OpenAI, default model below.
  *
@@ -61,6 +61,10 @@ export const envSchema = z.object({
   // API calls and credential writes). OFF unless explicitly 'true' on that backend: deploying code never enables it.
   // Exactly 'true' | 'false'; anything else fails startup rather than guessing.
   SHOPIFY_CREDENTIAL_KEEPALIVE_ENABLED: z.enum(['true', 'false']).default('false'),
+
+  // Plan limits (domains/billing). OFF unless exactly 'true': deploying code never enables them. There are no plans yet,
+  // so ON would refuse every entitlement check.
+  BRAYN_BILLING_ENFORCEMENT: z.enum(['true', 'false']).default('false'),
 
   // AI provider — OpenAI (locked, doc 02 Pre-Implementation Decisions,
   // doc 12 AI Architecture). Optional, same convention as
