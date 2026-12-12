@@ -11,6 +11,10 @@ import { RecalculateHealthButton } from './recalculate-health-button';
 import { DetectOpportunitiesButton } from './detect-opportunities-button';
 import { GenerateRecommendationsButton } from './generate-recommendations-button';
 import { AskBraynCard } from './ask-brayn-card';
+import { AiUnavailableNotice } from '@/components/ai-unavailable-notice';
+import { isAiAvailable } from '@/lib/ai-provider';
+import { loadAiProviderStatus } from '@/lib/ai-provider-status';
+import { byokUiEnabled } from '@/lib/byok-ui';
 import { NextBestAction } from './next-best-action';
 import { ActivityTimeline, type ActivityEntry } from './activity-timeline';
 import { RiskEngagement, type CustomerHealthState, type HealthHistoryEntry } from './risk-engagement';
@@ -100,7 +104,8 @@ export default async function CustomerDetailPage({
   }
 
   // Health is calculated on demand — "not yet calculated" (404) is an expected empty state, not a page-level error.
-  const [health, memoryResult, preferencesResult, summaryResult, historyResult, membershipsResult] = await Promise.all([
+  const byok = byokUiEnabled();
+  const [health, memoryResult, preferencesResult, summaryResult, historyResult, membershipsResult, aiStatus] = await Promise.all([
     apiFetch(`${base}/health`).catch((error: unknown): null => {
       if (error instanceof ApiError && error.status === 404) return null;
       throw error;
@@ -111,7 +116,10 @@ export default async function CustomerDetailPage({
     fetchSection<HealthHistoryEntry[]>(`${base}/health/history`),
     // Only to decide whether to offer the owner-only erase action; the backend enforces the role regardless.
     fetchSection<Array<{ id: string; role: string }>>('/api/v1/users/me/workspaces'),
+    byok ? loadAiProviderStatus(workspaceId) : Promise.resolve(null),
   ]);
+  // BYOK: AI actions (Ask BRAYN, summary refresh) are offered only while the workspace has a working key.
+  const aiAvailable = !byok || isAiAvailable(aiStatus);
   const isOwner = membershipsResult.ok && membershipsResult.data.find((membership) => membership.id === workspaceId)?.role === 'owner';
 
   const opportunities = opportunitiesResult.ok ? opportunitiesResult.data : [];
@@ -212,16 +220,25 @@ export default async function CustomerDetailPage({
           </section>
 
           <section aria-labelledby="ask-brayn-heading">
-            <AskBraynCard
-              workspaceId={workspaceId}
-              canonicalCustomerId={canonicalCustomerId}
-              context={{
-                customerName: name,
-                healthCalculated: health !== null,
-                openOpportunities: opportunitiesResult.ok ? opportunities.length : null,
-                activeRecommendations: recommendationsResult.ok ? recommendations.length : null,
-              }}
-            />
+            {aiAvailable ? (
+              <AskBraynCard
+                workspaceId={workspaceId}
+                canonicalCustomerId={canonicalCustomerId}
+                context={{
+                  customerName: name,
+                  healthCalculated: health !== null,
+                  openOpportunities: opportunitiesResult.ok ? opportunities.length : null,
+                  activeRecommendations: recommendationsResult.ok ? recommendations.length : null,
+                }}
+              />
+            ) : (
+              <>
+                <h2 id="ask-brayn-heading" className="mb-2 text-sm font-semibold text-foreground">
+                  Ask BRAYN
+                </h2>
+                <AiUnavailableNotice workspaceId={workspaceId} status={aiStatus} compact />
+              </>
+            )}
           </section>
         </div>
 
@@ -230,7 +247,7 @@ export default async function CustomerDetailPage({
           <section>
             <SectionHeader
               title="Summary"
-              action={<RefreshSummaryButton workspaceId={workspaceId} canonicalCustomerId={canonicalCustomerId} hasSummary={summaryResult.ok && Boolean(summaryResult.data.summary)} />}
+              action={aiAvailable ? <RefreshSummaryButton workspaceId={workspaceId} canonicalCustomerId={canonicalCustomerId} hasSummary={summaryResult.ok && Boolean(summaryResult.data.summary)} /> : undefined}
             />
             <div className="mt-3">
               {summaryResult.ok ? (
