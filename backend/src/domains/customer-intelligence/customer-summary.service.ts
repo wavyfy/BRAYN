@@ -101,6 +101,7 @@ export class CustomerSummaryService {
     const input = await this.loadInput(workspaceId, canonicalCustomerId);
 
     const result = await this.aiGateway.generate({
+      workspaceId,
       messages: [
         { role: 'system', content: SYSTEM_PROMPT },
         { role: 'user', content: input },

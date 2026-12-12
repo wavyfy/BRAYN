@@ -49,27 +49,36 @@ export interface AiMessage {
 }
 
 export interface AiGenerateRequest {
+  /**
+   * BYOK: the workspace whose own AI credential pays for and authorizes this call. Required — there is no
+   * platform key, so a call without a workspace cannot run. The model is the workspace's selected model; callers
+   * cannot override it.
+   */
+  workspaceId: string;
   messages: AiMessage[];
-  /**
-   * Provider model identifier. Optional so callers aren't forced to
-   * hard-code a model — model selection is configuration-driven (locked
-   * decision), applied by the concrete provider when this is omitted.
-   */
-  model?: string;
-  /**
-   * Which AI capability/agent issued this call (doc 12 — AI Observability
-   * "Agent/capability"). No caller sets this yet — Phase 12/13 agents
-   * don't exist — so it stays optional and unset rather than a Phase-11
-   * placeholder value. Present now purely so AiGatewayService has a field
-   * to log once a caller supplies it.
-   */
+  /** Which AI capability/agent issued this call (doc 12 — AI Observability "Agent/capability"). */
   capability?: string;
-  /**
-   * Tools the model may call this turn (doc14 Tool Architecture). Omitted
-   * or empty means no tool-calling — existing Phase 11/12 steps 1-5
-   * callers are unaffected since they never set this field.
-   */
+  /** Tools the model may call this turn (doc14 Tool Architecture). Omitted or empty means no tool-calling. */
   tools?: AiToolDefinition[];
+}
+
+/** A decrypted workspace credential, resolved per call by AiGatewayService and never stored by the provider. */
+export interface AiCredential {
+  apiKey: string;
+  model: string;
+}
+
+/**
+ * Provider-neutral failure classes. Adapters throw only this for provider errors, so no provider message (which
+ * can echo part of an API key) ever crosses the provider boundary.
+ */
+export type AiFailureKind = 'invalid_key' | 'permission_denied' | 'quota_exceeded' | 'model_unavailable' | 'unavailable';
+
+export class AiProviderFailure extends Error {
+  constructor(public readonly kind: AiFailureKind) {
+    super(`AI provider failure: ${kind}`);
+    this.name = 'AiProviderFailure';
+  }
 }
 
 /**
@@ -100,14 +109,15 @@ export interface AiGenerateResult {
 }
 
 /**
- * Contract every AI provider implements. Must throw `ProviderError` (see
- * common/errors/app-error.ts) for request failures — same convention as
- * `ProviderAdapter` — rather than a silent/empty result.
+ * Contract every AI provider implements. Provider-side failures are thrown as `AiProviderFailure` (classified,
+ * no provider text); never a silent/empty result.
  */
 export interface AiProvider {
   readonly name: string;
-  /** Implementations return `latencyMs` unset — AiGatewayService fills it in around the call. */
-  generate(request: AiGenerateRequest): Promise<AiGenerateResult>;
+  /** One call with the given workspace credential. Implementations return `latencyMs` unset — AiGatewayService fills it in. */
+  generate(request: AiGenerateRequest, credential: AiCredential): Promise<AiGenerateResult>;
+  /** Cheap credential check (no generation cost): resolves when the key can use `credential.model`. */
+  verify(credential: AiCredential): Promise<void>;
 }
 
 /** DI token — AiProvider is an interface and has no runtime identity of its own. */
