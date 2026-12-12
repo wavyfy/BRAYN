@@ -130,7 +130,7 @@ export default async function AiActionsPage({ params }: { params: Promise<{ work
           <>
             {/* The inbox: what is waiting on a person comes first and carries its own decision buttons. */}
             <section>
-              <SectionHeader title="Awaiting your decision" count={pending > 0 ? pending : undefined} />
+              <SectionHeader className="border-l-4 border-accent pl-3" title="Awaiting your decision" count={pending > 0 ? pending : undefined} />
               {pending === 0 ? (
                 <p className="mt-3 rounded-xl border border-dashed border-border-strong px-5 py-6 text-center text-[13px] text-muted-foreground">
                   Nothing is waiting for approval.
@@ -160,7 +160,7 @@ export default async function AiActionsPage({ params }: { params: Promise<{ work
 
             {history.length > 0 && (
               <section>
-                <SectionHeader title="Decision history" count={history.length} />
+                <SectionHeader className="border-l-4 border-accent pl-3" title="Decision history" count={history.length} />
                 <div className="mt-3 overflow-hidden rounded-xl border border-border bg-surface shadow-panel">
                   <Table>
                     <TableHead>

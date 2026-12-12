@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { cn } from '@/lib/utils';
+import { Card } from './card';
 
 /** A titled region on the page canvas: quiet 14px title, optional count/description, one action on the right. */
 export function SectionHeader({
@@ -46,6 +47,34 @@ export function SectionHeader({
       </div>
       {action && <div className="flex shrink-0 flex-wrap items-center gap-2">{action}</div>}
     </div>
+  );
+}
+
+/** A heading that sits above its card, so where one section ends and the next begins is never in doubt. */
+export function Block({
+  title,
+  count,
+  description,
+  action,
+  className,
+  bodyClassName = 'p-5',
+  children,
+  'aria-label': ariaLabel,
+}: {
+  title: string;
+  count?: ReactNode;
+  description?: ReactNode;
+  action?: ReactNode;
+  className?: string;
+  bodyClassName?: string;
+  children: ReactNode;
+  'aria-label'?: string;
+}) {
+  return (
+    <section aria-label={ariaLabel} className={cn('space-y-3', className)}>
+      <SectionHeader title={title} count={count} description={description} action={action} className="border-l-4 border-accent pl-3" />
+      <Card className={bodyClassName}>{children}</Card>
+    </section>
   );
 }
 

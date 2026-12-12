@@ -102,6 +102,13 @@ export const NOT_STALE = (table: 'commerce_orders' | 'commerce_fulfillments' | '
     `excluded.source_updated_at IS NULL OR ${table}.source_updated_at IS NULL OR excluded.source_updated_at >= ${table}.source_updated_at`,
   );
 
+/**
+ * For an upsert's RETURNING: true only for a row this statement inserted, false for one ON CONFLICT updated (the update
+ * locks the old tuple, which sets `xmax`). Never compare `createdAt`/`updatedAt` for this: they come from different
+ * clocks, and a concurrent delivery landing in the same millisecond made its update look like a second insert.
+ */
+const INSERTED = sql<boolean>`(xmax = 0)`;
+
 /** The stored order fields a commerce event payload is built from. */
 interface OrderRef {
   id: string;
@@ -128,12 +135,12 @@ function orderEventPayload(
 function refundProcessedEvents(
   workspaceId: string,
   provider: IntegrationProvider,
-  refundRows: Array<{ id: string; externalId: string; orderId: string; totalRefunded: string | null; processedAt: Date | null; createdAt: Date; updatedAt: Date }>,
+  refundRows: Array<{ id: string; externalId: string; orderId: string; totalRefunded: string | null; processedAt: Date | null; inserted: boolean }>,
   orderById: Map<string, OrderRef>,
   canonicalByCustomerId: Map<string, string>,
 ): DomainEvent<RefundProcessedPayload>[] {
   return refundRows
-    .filter((refund) => refund.createdAt.getTime() === refund.updatedAt.getTime())
+    .filter((refund) => refund.inserted)
     .map((refund) =>
       createEvent<RefundProcessedPayload>({
         type: 'refund.processed',
@@ -299,25 +306,16 @@ export class OrderService {
         sourceUpdatedAt: commerceOrders.sourceUpdatedAt,
         sourceCreatedAt: commerceOrders.sourceCreatedAt,
         sourceCancelledAt: commerceOrders.sourceCancelledAt,
-        createdAt: commerceOrders.createdAt,
-        updatedAt: commerceOrders.updatedAt,
+        inserted: INSERTED,
       });
 
     const orderIdByExternalId = new Map(orderRows.map((row) => [row.externalId, row.id]));
     /**
-     * `createdAt === updatedAt` means this row was inserted, not updated,
-     * by this call — both columns default to the same `now()` on INSERT,
-     * while the ON CONFLICT branch above explicitly bumps only
-     * `updatedAt`. This is the only signal used to distinguish a new
-     * order from an update — no webhook-topic string (Shopify's
-     * `orders/create` vs `orders/updated`) is inspected here, keeping
-     * this provider-agnostic (doc06 — Provider Isolation) and correctly
-     * idempotent on a retried/replayed delivery: a retry's upsert always
-     * hits the ON CONFLICT branch for an order this call already
-     * inserted, so it is never reported as new twice.
+     * The only signal used to distinguish a new order from an update — no webhook-topic string (Shopify's
+     * `orders/create` vs `orders/updated`) is inspected here, keeping this provider-agnostic (doc06 — Provider
+     * Isolation). A retried, replayed or concurrent delivery hits ON CONFLICT, so an order is new exactly once.
      */
-    const isInserted = (row: { createdAt: Date; updatedAt: Date }) => row.createdAt.getTime() === row.updatedAt.getTime();
-    const newlyInsertedOrderExternalIds = new Set(orderRows.filter(isInserted).map((row) => row.externalId));
+    const newlyInsertedOrderExternalIds = new Set(orderRows.filter((row) => row.inserted).map((row) => row.externalId));
 
     const variantIdByExternalId = await this.lookupIds(
       db,
@@ -413,7 +411,7 @@ export class OrderService {
 
       for (const row of orderRows) {
         const previous = previousByExternalId.get(row.externalId);
-        if (isInserted(row)) {
+        if (row.inserted) {
           emit('order.created', `order.created:${row.id}`, orderEvent(row, row.sourceCreatedAt));
         } else if (previous && isNewerVersion(row.sourceUpdatedAt, previous.sourceUpdatedAt)) {
           emit('order.updated', `order.updated:${row.id}:${row.sourceUpdatedAt!.toISOString()}`, orderEvent(row, row.sourceUpdatedAt));
@@ -689,8 +687,7 @@ export class OrderService {
         orderId: commerceRefunds.orderId,
         totalRefunded: commerceRefunds.totalRefunded,
         processedAt: commerceRefunds.processedAt,
-        createdAt: commerceRefunds.createdAt,
-        updatedAt: commerceRefunds.updatedAt,
+        inserted: INSERTED,
       });
     const refundIdByExternalId = new Map(refundRows.map((row) => [row.externalId, row.id]));
 

@@ -57,6 +57,12 @@ export const AskIcon = (p: P) => (
     <path d="M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-6l-5 4v-4H6a2 2 0 0 1-2-2V5Z" />
   </Icon>
 );
+export const SparkIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M11 3c.6 4.6 2.4 6.4 7 7-4.6.6-6.4 2.4-7 7-.6-4.6-2.4-6.4-7-7 4.6-.6 6.4-2.4 7-7Z" />
+    <path d="M18.5 15.5c.2 1.8.9 2.5 2.5 2.7-1.6.3-2.3 1-2.5 2.8-.2-1.8-.9-2.5-2.5-2.8 1.6-.2 2.3-.9 2.5-2.7Z" />
+  </Icon>
+);
 export const AutomationsIcon = (p: P) => (
   <Icon {...p}>
     <path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z" />

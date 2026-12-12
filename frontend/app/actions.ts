@@ -56,11 +56,16 @@ export async function dismissRecommendation(workspaceId: string, canonicalCustom
   });
 }
 
+export type AnalystSource =
+  | { ref: string; kind: 'knowledge_entry'; entryId: string; title: string }
+  | { ref: string; kind: 'document'; documentId: string; title: string; chunk: number }
+  | { ref: string; kind: 'workspace_analytics'; title: string };
+
 export async function askMerchantBusinessAnalyst(
   workspaceId: string,
   question: string,
   customerId?: string,
-): Promise<{ answer: string }> {
+): Promise<{ answer: string; sources?: AnalystSource[] }> {
   return apiFetch(`/api/v1/workspaces/${workspaceId}/merchant-business-analyst/ask`, {
     method: 'POST',
     body: JSON.stringify({ question, customerId }),
@@ -72,6 +77,42 @@ export async function createKnowledgeEntry(workspaceId: string, type: 'knowledge
     method: 'POST',
     body: JSON.stringify({ type, title, content }),
   });
+}
+
+export type KnowledgeDocument = {
+  id: string;
+  title: string;
+  fileName: string;
+  fileType: 'pdf' | 'docx' | 'txt' | 'md';
+  sizeBytes: number;
+  status: 'processing' | 'ready' | 'failed';
+  failureReason: string | null;
+  characterCount: number | null;
+  chunkCount: number | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+/** Returns the API's refusal reason (400/409) instead of throwing: server actions hide thrown messages in production. */
+export async function uploadKnowledgeDocument(
+  workspaceId: string,
+  formData: FormData,
+): Promise<{ ok: true; document: KnowledgeDocument } | { ok: false; message: string }> {
+  const file = formData.get('file');
+  if (!(file instanceof File) || file.size === 0) return { ok: false, message: 'Choose a file to upload.' };
+  const body = new FormData();
+  body.append('file', file, file.name);
+  try {
+    const document = await apiFetch(`/api/v1/workspaces/${workspaceId}/knowledge-documents`, { method: 'POST', body });
+    return { ok: true, document };
+  } catch (error) {
+    if (error instanceof ApiError) return { ok: false, message: error.message };
+    throw error;
+  }
+}
+
+export async function deleteKnowledgeDocument(workspaceId: string, documentId: string) {
+  return apiFetch(`/api/v1/workspaces/${workspaceId}/knowledge-documents/${documentId}`, { method: 'DELETE' });
 }
 
 export async function updateKnowledgeEntry(workspaceId: string, entryId: string, input: { title?: string; content?: string }) {
@@ -279,4 +320,58 @@ export async function eraseCustomer(
     if (error instanceof ApiError) return { ok: false, status: error.status };
     throw error;
   }
+}
+
+type AiProviderResult = { ok: true; status: import('@/lib/ai-provider').AiProviderStatus } | { ok: false; message: string };
+
+/** BYOK key management. The key goes straight to the API and is never returned or kept by the frontend. */
+async function aiProviderCall(workspaceId: string, method: 'PUT' | 'PATCH', body: object): Promise<AiProviderResult> {
+  try {
+    const status = await apiFetch(`/api/v1/workspaces/${workspaceId}/ai-provider`, { method, body: JSON.stringify(body) });
+    return { ok: true, status };
+  } catch (error) {
+    if (error instanceof ApiError) return { ok: false, message: error.message };
+    throw error;
+  }
+}
+
+export async function saveAiProviderKey(workspaceId: string, apiKey: string, model: string): Promise<AiProviderResult> {
+  return aiProviderCall(workspaceId, 'PUT', { apiKey, model });
+}
+
+export async function setAiProviderModel(workspaceId: string, model: string): Promise<AiProviderResult> {
+  return aiProviderCall(workspaceId, 'PATCH', { model });
+}
+
+export async function testAiProviderKey(workspaceId: string, apiKey: string, model: string): Promise<{ ok: true } | { ok: false; message: string }> {
+  try {
+    await apiFetch(`/api/v1/workspaces/${workspaceId}/ai-provider/validate`, { method: 'POST', body: JSON.stringify({ apiKey, model }) });
+    return { ok: true };
+  } catch (error) {
+    if (error instanceof ApiError) return { ok: false, message: error.message };
+    throw error;
+  }
+}
+
+export async function removeAiProviderKey(workspaceId: string) {
+  return apiFetch(`/api/v1/workspaces/${workspaceId}/ai-provider`, { method: 'DELETE' });
+}
+
+export async function startCheckout(workspaceId: string, tier: string, interval: string): Promise<{ checkoutUrl: string }> {
+  return apiFetch(`/api/v1/workspaces/${workspaceId}/billing/checkout`, {
+    method: 'POST',
+    body: JSON.stringify({ tier, interval }),
+  });
+}
+
+export async function cancelSubscription(workspaceId: string) {
+  return apiFetch(`/api/v1/workspaces/${workspaceId}/billing/cancel`, { method: 'POST' });
+}
+
+export async function refreshBilling(workspaceId: string) {
+  return apiFetch(`/api/v1/workspaces/${workspaceId}/billing/sync`, { method: 'POST' });
+}
+
+export async function redeemBillingCode(workspaceId: string, code: string) {
+  return apiFetch(`/api/v1/workspaces/${workspaceId}/billing/redeem`, { method: 'POST', body: JSON.stringify({ code }) });
 }
