@@ -111,4 +111,12 @@ describe('backstops for any wrapper that escapes', () => {
     expect(JSON.stringify(event)).not.toContain(PHONE);
     expect(JSON.stringify(event)).not.toContain('insert into');
   });
+
+  it('Sentry events never carry a request body (it can hold a plaintext API key)', () => {
+    const event = scrubSentryEvent({
+      request: { url: '/workspaces/w/ai-provider', data: { apiKey: 'sk-live-should-never-leave', model: 'm' } },
+    });
+    expect(JSON.stringify(event)).not.toContain('sk-live-should-never-leave');
+    expect(event.request.url).toBe('/workspaces/w/ai-provider');
+  });
 });

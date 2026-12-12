@@ -40,6 +40,15 @@ describe('loadConfiguration', () => {
     expect(() => loadConfiguration()).toThrow(/Invalid environment configuration/);
   });
 
+  it('refuses OPENAI_CUSTOM_HEADERS while BYOK is on (it could override workspace keys)', () => {
+    const headers = 'Authorization: Bearer sk-platform';
+    process.env = { ...originalEnv, NODE_ENV: 'test', BRAYN_BYOK_ENABLED: 'true', OPENAI_CUSTOM_HEADERS: headers } as NodeJS.ProcessEnv;
+    expect(() => loadConfiguration()).toThrow(/OPENAI_CUSTOM_HEADERS must not be set/);
+
+    process.env = { ...originalEnv, NODE_ENV: 'test', BRAYN_BYOK_ENABLED: 'false', OPENAI_CUSTOM_HEADERS: headers } as NodeJS.ProcessEnv;
+    expect(loadConfiguration().BRAYN_BYOK_ENABLED).toBe('false');
+  });
+
   it('rejects an empty OPENAI_API_KEY rather than treating it as unset', () => {
     process.env = { ...originalEnv, NODE_ENV: 'test', OPENAI_API_KEY: '' } as NodeJS.ProcessEnv;
 

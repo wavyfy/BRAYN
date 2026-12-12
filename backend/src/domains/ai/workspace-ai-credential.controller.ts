@@ -16,7 +16,10 @@ const canManage = () => {
   return role === 'owner' || role === 'admin';
 };
 
-/** BYOK off: the key endpoints do not exist — no key is accepted or sent to the provider, and no BYOK table is read. */
+/**
+ * BYOK off: the key endpoints do not exist — no key is accepted or sent to the provider, and no BYOK table is read.
+ * Revoke is the one exception (not guarded), so an owner can still delete a key stored before the flag was turned off.
+ */
 @Injectable()
 export class ByokEnabledGuard implements CanActivate {
   constructor(private readonly config: ConfigService<Env, true>) {}
@@ -34,7 +37,7 @@ export class ByokEnabledGuard implements CanActivate {
  * off); only owners/admins see the key hint and manage the key. No response ever contains the key itself.
  */
 @Controller('workspaces/:workspaceId/ai-provider')
-@UseGuards(WorkspaceMembershipGuard, ByokEnabledGuard)
+@UseGuards(WorkspaceMembershipGuard)
 export class WorkspaceAiCredentialController {
   constructor(
     private readonly credentials: WorkspaceAiCredentialService,
@@ -42,6 +45,7 @@ export class WorkspaceAiCredentialController {
   ) {}
 
   @Get()
+  @UseGuards(ByokEnabledGuard)
   async status(@Param('workspaceId') workspaceId: string) {
     const manage = canManage();
     const status = await this.credentials.status(workspaceId, manage);
@@ -51,6 +55,7 @@ export class WorkspaceAiCredentialController {
   /** Checks a key without saving it. Bounded per user in PostgreSQL (WorkspaceAiCredentialService.consumeCheck) and by the `ai` tier. */
   @Post('validate')
   @HttpCode(HttpStatus.OK)
+  @UseGuards(ByokEnabledGuard)
   @RequireWorkspaceRole('owner', 'admin')
   @RateLimitTier('ai')
   async validate(@Body(new ZodValidationPipe(saveAiCredentialSchema)) body: SaveAiCredentialInput) {
@@ -60,6 +65,7 @@ export class WorkspaceAiCredentialController {
 
   /** Save or replace the workspace key (validated first). */
   @Put()
+  @UseGuards(ByokEnabledGuard)
   @RequireWorkspaceRole('owner', 'admin')
   @RateLimitTier('ai')
   async save(@Param('workspaceId') workspaceId: string, @Body(new ZodValidationPipe(saveAiCredentialSchema)) body: SaveAiCredentialInput) {
@@ -67,12 +73,14 @@ export class WorkspaceAiCredentialController {
   }
 
   @Patch()
+  @UseGuards(ByokEnabledGuard)
   @RequireWorkspaceRole('owner', 'admin')
   @RateLimitTier('ai')
   async setModel(@Param('workspaceId') workspaceId: string, @Body(new ZodValidationPipe(setAiModelSchema)) body: SetAiModelInput) {
     return this.credentials.setModel(workspaceId, RequestContext.get()?.actorUserId, body.model);
   }
 
+  /** Works whatever the flag: deleting stored ciphertext must never be blocked. */
   @Delete()
   @RequireWorkspaceRole('owner', 'admin')
   @HttpCode(HttpStatus.NO_CONTENT)

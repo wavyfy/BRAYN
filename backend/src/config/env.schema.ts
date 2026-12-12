@@ -168,6 +168,13 @@ export const envSchema = z.object({
   // already has erased identifiers. Do NOT rotate: stored HMACs can't be re-keyed, so a new value makes ingestion
   // for those workspaces fail closed. e.g. `openssl rand -hex 32`, distinct per environment.
   ERASURE_HMAC_SECRET: z.string().min(32).optional(),
+
+  // Read only to refuse it: the OpenAI SDK merges this env var into every request AFTER the auth header, so with BYOK
+  // on it could replace a merchant's key with another (e.g. the platform's) or attach an organisation/project.
+  OPENAI_CUSTOM_HEADERS: z.string().optional(),
+}).refine((env) => !(env.BRAYN_BYOK_ENABLED === 'true' && env.OPENAI_CUSTOM_HEADERS !== undefined), {
+  message: 'OPENAI_CUSTOM_HEADERS must not be set while BRAYN_BYOK_ENABLED=true (it can override workspace API keys).',
+  path: ['OPENAI_CUSTOM_HEADERS'],
 });
 
 export type Env = z.infer<typeof envSchema>;
