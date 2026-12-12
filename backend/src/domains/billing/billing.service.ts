@@ -29,6 +29,10 @@ type Subscription = typeof billingSubscriptions.$inferSelect;
 const ENDED = ['cancelled', 'completed', 'expired'];
 /** States that give access. `pending` is Razorpay retrying a failed charge; `halted` is after the retries ran out. */
 const ENTITLED = ['active', 'pending'];
+/** Payment states in which the customer's money is taken (`captured`) or held by their bank (`authorized`). */
+const HELD = ['authorized', 'captured'];
+/** How far back an operator reconciliation looks for payments on checkouts that were closed unpaid. */
+const RECHECK_DAYS = 30;
 
 /*
  * No lock and no database connection is held while Razorpay is called, so a slow provider or a busy owner cannot stall
@@ -203,8 +207,10 @@ export class BillingService {
         await this.update(db, live.id, { cancelAtPeriodEnd: true });
       } else if (!ENDED.includes(remote.status)) {
         const cancelled = await this.razorpay.cancelSubscription(live.providerSubscriptionId!, false);
+        // Never gave access: any money taken or held on it bought nothing.
+        if (!live.currentPeriodEnd) await this.flagHeldPayments(live);
         // Charged between the question and the cancellation: nothing was given for it.
-        if ((cancelled.paid_count ?? 0) > (remote.paid_count ?? 0)) {
+        else if ((cancelled.paid_count ?? 0) > (remote.paid_count ?? 0)) {
           await this.auditUnappliedPayment(live, cancelled.paid_count!);
         }
       }
@@ -220,15 +226,35 @@ export class BillingService {
     if (live?.providerSubscriptionId) await this.refresh(live.id, actor);
   }
 
-  async reconcileAll(): Promise<{ checked: number; failed: number }> {
+  async reconcileAll(): Promise<{ checked: number; failed: number; flagged: number }> {
     // shortcut: one pass, one by one, run by an operator; schedule and page it once there are real subscribers.
-    const rows = await this.database.client
+    const db = this.database.client;
+    const rows = await db
       .select({ id: billingSubscriptions.id })
       .from(billingSubscriptions)
       .where(and(eq(billingSubscriptions.live, true), eq(billingSubscriptions.source, 'razorpay')));
     let failed = 0;
     for (const row of rows) await this.refresh(row.id, 'operator').catch(() => (failed += 1));
-    return { checked: rows.length, failed };
+    // A payment can complete on a checkout after it was closed; no event is guaranteed to name the subscription.
+    const ended = await db
+      .select()
+      .from(billingSubscriptions)
+      .where(
+        and(
+          eq(billingSubscriptions.live, false),
+          eq(billingSubscriptions.source, 'razorpay'),
+          isNull(billingSubscriptions.currentPeriodEnd),
+          gt(billingSubscriptions.createdAt, new Date(Date.now() - RECHECK_DAYS * 86_400_000)),
+        ),
+      );
+    let flagged = 0;
+    for (const row of ended) {
+      await this.flagHeldPayments(row).then(
+        (held) => (flagged += held ? 1 : 0),
+        () => (failed += 1),
+      );
+    }
+    return { checked: rows.length + ended.length, failed, flagged };
   }
 
   /**
@@ -237,11 +263,17 @@ export class BillingService {
    */
   async handleWebhook(rawBody: Buffer, signature: string | undefined) {
     if (!this.razorpay.verifyWebhook(rawBody, signature)) throw new UnauthenticatedError('Invalid webhook signature.');
-    let subscriptionId: unknown;
+    let payload: { subscription?: { entity?: { id?: unknown } }; payment?: { entity?: { invoice_id?: unknown } } };
     try {
-      subscriptionId = JSON.parse(rawBody.toString('utf8'))?.payload?.subscription?.entity?.id;
+      payload = JSON.parse(rawBody.toString('utf8'))?.payload ?? {};
     } catch {
       throw new ValidationError('The webhook body is not JSON.');
+    }
+    let subscriptionId = payload.subscription?.entity?.id;
+    // Payment events name only the invoice; the invoice names the subscription.
+    const invoiceId = payload.payment?.entity?.invoice_id;
+    if (subscriptionId === undefined && typeof invoiceId === 'string') {
+      subscriptionId = (await this.razorpay.getInvoice(invoiceId)).subscription_id;
     }
     if (typeof subscriptionId !== 'string') return { received: true };
 
@@ -259,11 +291,9 @@ export class BillingService {
 
     // A superseded or ended subscription is not live, so it never takes the slot back.
     if (row.live) await this.refresh(row.id);
-    // A row that ended without ever having a paid period: money taken on it bought nothing.
-    else if (!row.currentPeriodEnd) {
-      const remote = await this.razorpay.getSubscription(subscriptionId);
-      if (remote.paid_count) await this.auditUnappliedPayment(row, remote.paid_count);
-    }
+    // A row that ended, now or before, without ever having a paid period: money taken on it bought nothing.
+    const [now] = await db.select().from(billingSubscriptions).where(eq(billingSubscriptions.id, row.id));
+    if (now && !now.live && !now.currentPeriodEnd) await this.flagHeldPayments(now);
     await db.insert(billingWebhookEvents).values({ eventId: key }).onConflictDoNothing();
     return { received: true };
   }
@@ -434,19 +464,44 @@ export class BillingService {
     if (remote.status !== 'created' && !ENDED.includes(remote.status)) {
       throw new ConflictError('A payment for this workspace is already in progress. Refresh the billing status.');
     }
-    // A payment can land between the question and the cancellation; the answer to the cancellation shows it.
-    const paid =
-      remote.status === 'created'
-        ? (await this.razorpay.cancelSubscription(row.providerSubscriptionId!, false)).paid_count
-        : remote.paid_count;
+    if (remote.status === 'created') await this.razorpay.cancelSubscription(row.providerSubscriptionId!, false);
     await this.database.transaction(async (tx) => {
       await this.update(tx, row.id, { status: 'cancelled', live: false });
       await this.audit(tx, row.workspaceId, actor, 'checkout_abandoned', {});
     });
-    if (paid) {
-      await this.auditUnappliedPayment(row, paid);
+    // A payment can land between the question and the cancellation, captured or only authorised.
+    if (await this.flagHeldPayments(row)) {
       throw new ConflictError('A payment arrived as this checkout was closed. Contact support before paying again.');
     }
+  }
+
+  /**
+   * For a subscription that never gave access: records each payment Razorpay captured or still holds as authorised on
+   * it, once per payment, for an operator to refund or release. Returns whether there was any.
+   */
+  private async flagHeldPayments(row: Subscription): Promise<boolean> {
+    const id = row.providerSubscriptionId!;
+    const invoices = (await this.razorpay.listInvoices(id)).filter((i) => i.subscription_id === id && i.order_id);
+    let held = false;
+    for (const invoice of invoices) {
+      for (const payment of await this.razorpay.listOrderPayments(invoice.order_id!)) {
+        if (!HELD.includes(payment.status)) continue;
+        held = true;
+        const [known] = await this.database.client
+          .select({ id: billingAuditLog.id })
+          .from(billingAuditLog)
+          .where(
+            and(
+              eq(billingAuditLog.action, 'payment_without_access'),
+              sql`${billingAuditLog.detail}->>'paymentId' = ${payment.id}`,
+            ),
+          );
+        if (known) continue;
+        const detail = { providerSubscriptionId: id, paymentId: payment.id, status: payment.status, amount: payment.amount };
+        await this.audit(this.database.client, row.workspaceId, 'razorpay', 'payment_without_access', detail);
+      }
+    }
+    return held;
   }
 
   /** For an operator to refund: the provider charged a subscription that gives no access. */

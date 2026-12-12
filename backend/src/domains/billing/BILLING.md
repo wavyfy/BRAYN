@@ -31,8 +31,11 @@ Merchants pay their AI provider directly with their own keys; BRAYN bills no AI 
   Razorpay subscription it created.
 - Razorpay subscriptions give access only where test payments are on and `BRAYN_ENV` is `development`. Change this
   before live payments exist.
-- A `payment_without_access` row in `billing_audit_log` means Razorpay charged a subscription that gives no access.
-  Nothing alerts on it yet: refund it from the Razorpay dashboard.
+- A `payment_without_access` row in `billing_audit_log` means Razorpay captured, or holds as authorised, a payment on a
+  subscription that gives no access. One row per payment. Nothing alerts on it yet: refund or release it from the
+  Razorpay dashboard, and check its current state there first. Found on cancel or abandon, on subscription and payment
+  webhooks (a payment event is traced through its invoice), and by `POST /internal/billing/reconcile`, which rechecks
+  checkouts created in the last 30 days that closed unpaid. Concurrent detection can write a duplicate row.
 - Payment history is read from Razorpay, not stored. Every change is written to `billing_audit_log`.
 - Nothing here blocks reading data, ingestion, erasure, redaction or disconnecting.
 
