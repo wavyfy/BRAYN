@@ -8,6 +8,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { loadConfiguration } from '../../config/configuration';
 import { AuthGuard } from '../../common/auth/auth.guard';
 import { AllExceptionsFilter } from '../../common/errors/all-exceptions.filter';
+import { registerHttpLogging } from '../../common/logging/http-logging.hook';
 import { StructuredLoggerService } from '../../common/logging/structured-logger.service';
 import { DatabaseModule } from '../../database/database.module';
 import { DatabaseService } from '../../database/database.service';
@@ -80,6 +81,8 @@ describe('Billing (HTTP, real guard and database, stubbed Razorpay)', { timeout:
     if (!db.isConfigured()) throw new Error('DATABASE_URL is not configured — this test requires the dev database.');
     app = ref.createNestApplication<NestFastifyApplication>(new FastifyAdapter(), { rawBody: true });
     app.useGlobalFilters(new AllExceptionsFilter(new StructuredLoggerService()));
+    // Creates the per-request context the membership guard reads the caller from.
+    registerHttpLogging(app.getHttpAdapter().getInstance(), new StructuredLoggerService());
     await app.init();
     await app.getHttpAdapter().getInstance().ready();
   });
