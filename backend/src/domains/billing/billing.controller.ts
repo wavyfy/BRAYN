@@ -32,27 +32,27 @@ export class BillingController {
   @Post('checkout')
   checkout(@Body(new ZodValidationPipe(checkoutSchema)) body: z.infer<typeof checkoutSchema>) {
     const { workspaceId, actor } = caller();
-    return this.billing.checkout(workspaceId, actor, body.tier, body.interval);
+    return this.billing.exclusive(workspaceId, () => this.billing.checkout(workspaceId, actor, body.tier, body.interval));
   }
 
   @Post('cancel')
   @HttpCode(204)
   cancel() {
     const { workspaceId, actor } = caller();
-    return this.billing.cancel(workspaceId, actor);
+    return this.billing.exclusive(workspaceId, () => this.billing.cancel(workspaceId, actor));
   }
 
   @Post('sync')
   @HttpCode(204)
   sync() {
     const { workspaceId, actor } = caller();
-    return this.billing.sync(workspaceId, actor);
+    return this.billing.exclusive(workspaceId, () => this.billing.sync(workspaceId, actor));
   }
 
   @Post('redeem')
   @HttpCode(204)
   redeem(@Body(new ZodValidationPipe(redeemSchema)) body: z.infer<typeof redeemSchema>) {
     const { workspaceId, actor } = caller();
-    return this.billing.redeem(workspaceId, actor, body.code);
+    return this.billing.exclusive(workspaceId, () => this.billing.redeem(workspaceId, actor, body.code));
   }
 }

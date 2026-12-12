@@ -47,6 +47,7 @@ const razorpayFetch = vi.fn(async (url: string, init: { method: string; body?: s
   const reply = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
   if (path === '/plans') return reply({ id: `plan_${randomUUID()}` });
   if (path === '/subscriptions') {
+    await stalls.shift()?.();
     const id = `sub_${randomUUID()}`;
     const row = { id, status: 'created', current_end: null, short_url: `https://rzp.io/i/${id}` };
     remote.set(id, row);
@@ -258,6 +259,8 @@ describe('Billing (HTTP, real guard and database, stubbed Razorpay)', { timeout:
     expect(results.every((r) => r.statusCode === 201 || r.statusCode === 409)).toBe(true);
     const urls = new Set(results.filter((r) => r.statusCode === 201).map((r) => r.json().checkoutUrl));
     expect(urls.size).toBe(1);
+    // One owner's parallel requests reach the provider once.
+    expect(calls.filter((c) => c === 'POST /subscriptions')).toHaveLength(1);
     const rows = await db.client.select().from(billingSubscriptions).where(eq(billingSubscriptions.workspaceId, w.id));
     expect(rows.filter((row) => row.live)).toHaveLength(1);
   });
@@ -288,6 +291,22 @@ describe('Billing (HTTP, real guard and database, stubbed Razorpay)', { timeout:
     release();
     expect((await slow).statusCode).toBe(200);
     expect(await view(w)).toMatchObject({ subscription: { status: 'active' } });
+  });
+
+  it('cancels the Razorpay subscription it created if the workspace slot was filled meanwhile', async () => {
+    const w = await workspace();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    stalls.push(() => held);
+    const slow = billing(w, 'POST', '/checkout', { tier: 'starter', interval: 'monthly' });
+    await vi.waitFor(() => expect(calls).toContain('POST /subscriptions'));
+    // As another server process would: it does not share this one's per-workspace guard.
+    await db.client.insert(billingSubscriptions).values({ workspaceId: w.id, source: 'complimentary', tier: 'starter', status: 'active' });
+    release();
+    expect((await slow).statusCode).toBe(409);
+    expect(calls.filter((c) => /^POST \/subscriptions\/.+\/cancel$/.test(c))).toHaveLength(1);
+    const audit = await db.client.select().from(billingAuditLog).where(eq(billingAuditLog.workspaceId, w.id));
+    expect(audit.map((row) => row.action)).toContain('checkout_orphan_cancelled');
   });
 
   it('does not let workspaces waiting on the provider stop anyone else', async () => {

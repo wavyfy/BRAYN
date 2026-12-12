@@ -61,6 +61,8 @@ export type BillingView = {
 
 @Injectable()
 export class BillingService {
+  private readonly busy = new Set<string>();
+
   constructor(
     private readonly database: DatabaseService,
     private readonly razorpay: RazorpayClient,
@@ -69,6 +71,20 @@ export class BillingService {
 
   private get catalog() {
     return parseCatalog(this.config.get('BRAYN_BILLING_CATALOG', { infer: true }));
+  }
+
+  /**
+   * One owner action per workspace at a time, so one owner cannot multiply provider calls. Per process and per
+   * workspace: it never holds up anyone else or a webhook, and the database still settles races.
+   */
+  async exclusive<T>(workspaceId: string, work: () => Promise<T>): Promise<T> {
+    if (this.busy.has(workspaceId)) throw new ConflictError('Another billing change is in progress. Try again in a moment.');
+    this.busy.add(workspaceId);
+    try {
+      return await work();
+    } finally {
+      this.busy.delete(workspaceId);
+    }
   }
 
   async view(workspaceId: string): Promise<BillingView> {
@@ -135,7 +151,7 @@ export class BillingService {
       workspaceId,
     });
     if (!created.short_url) throw new ConflictError('The payment provider returned no checkout page.');
-    await this.database.transaction(async (tx) => {
+    const saved = this.database.transaction(async (tx) => {
       const [inserted] = await tx
         .insert(billingSubscriptions)
         .values({
@@ -150,9 +166,19 @@ export class BillingService {
         })
         .onConflictDoNothing()
         .returning({ id: billingSubscriptions.id });
-      // Another request filled the workspace's slot first; this unpaid Razorpay subscription is never shown to anyone.
+      // Another request filled the workspace's slot first.
       if (!inserted) throw new ConflictError(BUSY);
       await this.audit(tx, workspaceId, actor, 'checkout_created', { tier, interval, amountPaise });
+    });
+    await saved.catch(async (error) => {
+      // No local row would ever reconcile it, so it is cancelled now. Its link was never shown to anyone.
+      const cancelled = await this.razorpay.cancelSubscription(created.id, false).then(
+        () => true,
+        () => false,
+      );
+      const action = cancelled ? 'checkout_orphan_cancelled' : 'checkout_orphan_uncancelled';
+      await this.audit(this.database.client, workspaceId, actor, action, { providerSubscriptionId: created.id });
+      throw error;
     });
     return { checkoutUrl: created.short_url };
   }
@@ -174,9 +200,10 @@ export class BillingService {
       } else if (!ENDED.includes(remote.status)) {
         await this.razorpay.cancelSubscription(live.providerSubscriptionId!, false);
       }
-      await this.refresh(live.id, actor);
     }
+    // Recorded before the refresh, which can fail after Razorpay has already cancelled.
     await this.audit(db, workspaceId, actor, 'cancel_requested', { status: live.status });
+    if (live.source === 'razorpay') await this.refresh(live.id, actor);
   }
 
   /** Reconciliation: replace what we hold with what Razorpay says now. */
