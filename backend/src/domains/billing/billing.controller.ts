@@ -13,7 +13,7 @@ const redeemSchema = z.strictObject({ code: z.string().trim().min(16).max(64) })
 /** Set by the guard from the authenticated caller and the checked route, never from the request body. */
 const caller = () => {
   const context = RequestContext.get()!;
-  // Lower case: the database matches a uuid in any case, the lock key and coupon list compare text.
+  // Lower case: the database matches a uuid in any case, the coupon list compares text.
   return { workspaceId: context.workspaceId!.toLowerCase(), actor: context.actorUserId! };
 };
 
@@ -32,27 +32,27 @@ export class BillingController {
   @Post('checkout')
   checkout(@Body(new ZodValidationPipe(checkoutSchema)) body: z.infer<typeof checkoutSchema>) {
     const { workspaceId, actor } = caller();
-    return this.billing.checkout(workspaceId, actor, body.tier, body.interval);
+    return this.billing.exclusive(workspaceId, () => this.billing.checkout(workspaceId, actor, body.tier, body.interval));
   }
 
   @Post('cancel')
   @HttpCode(204)
   cancel() {
     const { workspaceId, actor } = caller();
-    return this.billing.cancel(workspaceId, actor);
+    return this.billing.exclusive(workspaceId, () => this.billing.cancel(workspaceId, actor));
   }
 
   @Post('sync')
   @HttpCode(204)
   sync() {
     const { workspaceId, actor } = caller();
-    return this.billing.sync(workspaceId, actor);
+    return this.billing.exclusive(workspaceId, () => this.billing.sync(workspaceId, actor));
   }
 
   @Post('redeem')
   @HttpCode(204)
   redeem(@Body(new ZodValidationPipe(redeemSchema)) body: z.infer<typeof redeemSchema>) {
     const { workspaceId, actor } = caller();
-    return this.billing.redeem(workspaceId, actor, body.code);
+    return this.billing.exclusive(workspaceId, () => this.billing.redeem(workspaceId, actor, body.code));
   }
 }
