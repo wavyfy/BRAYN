@@ -62,6 +62,23 @@ describe('SettingsPage', () => {
     expect(screen.getByText('You')).toBeTruthy();
   });
 
+  it('shows each member their own full user ID', async () => {
+    render(await load('support'));
+    expect(screen.getByText('me-user-1')).toBeTruthy();
+  });
+
+  it('adds the billing section only when BRAYN_BILLING_UI is true', async () => {
+    render(await load('owner'));
+    expect(screen.queryByRole('heading', { name: 'Plan and billing' })).toBeNull();
+    cleanup();
+
+    vi.stubEnv('BRAYN_BILLING_UI', 'true');
+    render(await load('owner'));
+    expect(screen.getByRole('heading', { name: 'Plan and billing' })).toBeTruthy();
+    expect(screen.getByText('Not configured')).toBeTruthy();
+    vi.unstubAllEnvs();
+  });
+
   it('shows an inline error when the API refuses (not a member)', async () => {
     apiFetch.mockRejectedValue(
       new ApiError(403, 'FORBIDDEN', 'You do not have access to this workspace.'),

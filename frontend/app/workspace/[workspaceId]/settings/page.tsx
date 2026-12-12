@@ -10,6 +10,8 @@ import { AskIcon, CustomersIcon, MoonIcon, SettingsIcon } from '@/components/ui/
 import { loadAiProviderStatus } from '@/lib/ai-provider-status';
 import { byokUiEnabled } from '@/lib/byok-ui';
 import { AiProviderSettings } from './ai-provider-settings';
+import { billingUiEnabled, loadBillingView } from '@/lib/billing';
+import { BillingOverview } from './billing-overview';
 import { formatDate } from '@/lib/format';
 import { RenameWorkspaceForm } from '../rename-workspace-form';
 import { MembersCard, type Membership } from '../members-card';
@@ -71,7 +73,7 @@ export default async function SettingsPage(props: { params: Promise<{ workspaceI
                     <RenameWorkspaceForm workspaceId={workspace.id} currentName={workspace.name} />
                   </div>
                 )}
-                <dl className="grid grid-cols-1 gap-4 px-5 py-4 text-[13px] sm:grid-cols-3">
+                <dl className="grid grid-cols-1 gap-4 px-5 py-4 text-[13px] sm:grid-cols-2">
                   {!canManage && (
                     <div className="min-w-0">
                       <dt className="text-[11px] font-medium uppercase tracking-[0.06em] text-muted-foreground">Name</dt>
@@ -80,9 +82,12 @@ export default async function SettingsPage(props: { params: Promise<{ workspaceI
                   )}
                   <div className="min-w-0">
                     <dt className="text-[11px] font-medium uppercase tracking-[0.06em] text-muted-foreground">Workspace ID</dt>
-                    <dd className="mt-1 truncate font-mono text-xs text-foreground/80" title={workspace.id}>
-                      {workspace.id}
-                    </dd>
+                    <dd className="mt-1 select-all break-all font-mono text-xs text-foreground/80">{workspace.id}</dd>
+                  </div>
+                  <div className="min-w-0">
+                    <dt className="text-[11px] font-medium uppercase tracking-[0.06em] text-muted-foreground">Your user ID</dt>
+                    <dd className="mt-1 select-all break-all font-mono text-xs text-foreground/80">{currentUser.id}</dd>
+                    <dd className="mt-1 text-xs leading-4 text-muted-foreground">Give this to an owner or admin to be added to their workspace.</dd>
                   </div>
                   <div>
                     <dt className="text-[11px] font-medium uppercase tracking-[0.06em] text-muted-foreground">Created</dt>
@@ -106,6 +111,18 @@ export default async function SettingsPage(props: { params: Promise<{ workspaceI
             >
               <AiProviderSettings workspaceId={workspace.id} status={aiStatus} canManage={canManage} />
             </SectionGroup>
+            )}
+
+            {billingUiEnabled() && (
+              <SectionGroup
+                id="billing"
+                className="border-t border-border pt-8"
+                icon={<SettingsIcon />}
+                title="Plan and billing"
+                description="Your subscription and billing details."
+              >
+                <BillingOverview view={loadBillingView()} canManage={canManage} />
+              </SectionGroup>
             )}
 
             <SectionGroup id="appearance" className="border-t border-border pt-8" icon={<MoonIcon />} title="Appearance" description="Light, dark, or follow your device. Saved in this browser only.">
