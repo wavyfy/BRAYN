@@ -12,8 +12,8 @@ import { chunkText, detectFileType, extractText } from './knowledge-document-par
 const STALE_PROCESSING_MS = 2 * 60 * 1000;
 const MAX_SEARCH_RESULTS = 5;
 const MAX_QUERY_TERMS = 24;
-// shortcut: per API instance, each parse may hold ~300 MB; move parsing to a queue when uploads need more.
-const MAX_CONCURRENT_PARSES = 2;
+// shortcut: one parse per API instance, because the parser's memory watchdog reads whole-process RSS; move parsing to a queue when uploads need more.
+const MAX_CONCURRENT_PARSES = 1;
 
 export type KnowledgeDocument = typeof merchantKnowledgeDocuments.$inferSelect;
 export type KnowledgeChunkHit = { documentId: string; documentTitle: string; ordinal: number; content: string };

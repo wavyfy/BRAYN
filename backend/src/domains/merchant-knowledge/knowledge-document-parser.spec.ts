@@ -34,7 +34,9 @@ describe('extractText', () => {
   });
 
   it('kills a parse that grows process memory past the limit', async () => {
-    expect(await extractText('docx', buildDocx(['x'.repeat(100_000)]), 1024)).toEqual({ ok: false, reason: 'too_large' });
+    const bomb = buildDocx(['x'.repeat(200 * 1024 * 1024)], true);
+    expect(bomb.length).toBeLessThan(1024 * 1024);
+    expect(await extractText('docx', bomb, 128 * 1024 * 1024)).toEqual({ ok: false, reason: 'too_large' });
   });
 
   it('extracts text from a DOCX', async () => {

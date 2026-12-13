@@ -19,6 +19,8 @@ const MAX_PDF_PAGES = 500;
 const PARSE_TIMEOUT_MS = 20_000;
 /** Process memory a parse may add before its worker is killed (inflate buffers are outside the worker's heap limit). */
 const MAX_PARSE_RSS_GROWTH_BYTES = 512 * 1024 * 1024;
+/** Absolute limit: memory a killed parse leaves behind must not raise the next parse's allowance without end. */
+const RSS_CEILING_BYTES = process.memoryUsage.rss() + 2 * MAX_PARSE_RSS_GROWTH_BYTES;
 
 export type ParseResult = { ok: true; text: string } | { ok: false; reason: KnowledgeParseFailure };
 
@@ -129,14 +131,15 @@ function extractInWorker(type: 'pdf' | 'docx', data: Buffer, maxRssGrowth: numbe
       settled = true;
       clearTimeout(timer);
       clearInterval(watchdog);
-      void worker.terminate();
-      resolve(result);
+      // Resolve only once the worker is gone, so the caller's parse slot covers its memory.
+      void worker.terminate().then(() => resolve(result));
     };
     const timer = setTimeout(() => finish({ ok: false, reason: 'timeout' }), PARSE_TIMEOUT_MS);
     // shortcut: watches whole-process RSS every 50 ms; move parsing to a memory-limited process if uploads grow.
     const startRss = process.memoryUsage.rss();
     const watchdog = setInterval(() => {
-      if (process.memoryUsage.rss() - startRss > maxRssGrowth) finish({ ok: false, reason: 'too_large' });
+      const rss = process.memoryUsage.rss();
+      if (rss - startRss > maxRssGrowth || rss > RSS_CEILING_BYTES) finish({ ok: false, reason: 'too_large' });
     }, 50);
     worker.on('message', (message: ParseResult) =>
       finish(message.ok ? { ok: true, text: String(message.text) } : { ok: false, reason: message.reason }),
