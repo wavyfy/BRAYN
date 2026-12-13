@@ -38,10 +38,11 @@ const completeInputSchema = z.object({
 /** No fields — `canonicalCustomerId` comes from `context.customerId`, same convention as dismiss/complete, never from caller-supplied input (doc03 rule 3). */
 const generateRecommendationsInputSchema = z.object({});
 
-/** Only the opportunity id — the customer comes from `context.customerId`, and type/priority/reason are resolved server-side from the opportunity, never accepted as input. */
-const internalNotificationInputSchema = z.object({
-  opportunityId: z.string().uuid(),
-});
+/** Only server-generated references; notification text is never action input. */
+const internalNotificationInputSchema = z.union([
+  z.object({ opportunityId: z.string().uuid() }),
+  z.object({ checkoutSessionId: z.string().uuid(), automationId: z.string().uuid() }),
+]);
 
 const refundRequestInputSchema = z.object({
   orderId: z.string().uuid(),
@@ -138,14 +139,16 @@ export function buildActionRegistry(recommendationService: RecommendationService
    */
   const internalNotificationCreate: ActionDefinition<z.infer<typeof internalNotificationInputSchema>, { id: string; created: boolean }> = {
     name: INTERNAL_NOTIFICATION_CREATE_ACTION,
-    description: 'Create a workspace internal notification for one revenue opportunity (one per opportunity).',
+    description: 'Create a workspace internal notification for a revenue opportunity or an abandoned checkout.',
     riskLevel: 'low',
     requiresApproval: false,
     allowedRoles: [],
-    // Idempotent: one notification per opportunity (unique), a repeat returns the existing id.
     retrySafe: true,
     inputSchema: internalNotificationInputSchema,
-    execute: (input, context) => internalNotificationService.createForOpportunity(context.workspaceId, context.customerId!, input.opportunityId),
+    execute: (input, context) =>
+      'checkoutSessionId' in input
+        ? internalNotificationService.createForCheckout(context.workspaceId, input.checkoutSessionId, input.automationId)
+        : internalNotificationService.createForOpportunity(context.workspaceId, context.customerId!, input.opportunityId),
     summarizeResult: (result) => ({ notificationId: result.id, created: result.created }),
   };
 

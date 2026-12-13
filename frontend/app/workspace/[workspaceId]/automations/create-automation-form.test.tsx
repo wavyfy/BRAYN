@@ -153,6 +153,22 @@ describe('CreateAutomationForm', () => {
     expect(createAutomation).toHaveBeenCalledWith('ws_1', 'Flag critical win-backs', 'revenue_opportunity.created', { priorityIn: ['critical'], typeIn: undefined }, 'internal_notification.create');
   });
 
+  it('selects internal notification for checkout abandonment and submits without opportunity filters', async () => {
+    createAutomation.mockResolvedValueOnce(undefined);
+    render(<CreateAutomationForm workspaceId="ws_1" />);
+
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Flag abandoned checkouts' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'critical' }));
+    fireEvent.change(screen.getByLabelText('Trigger'), { target: { value: 'checkout.abandoned' } });
+    expect((screen.getByLabelText('Action') as HTMLSelectElement).value).toBe('internal_notification.create');
+    expect((screen.getByRole('option', { name: 'Generate recommendations' }) as HTMLOptionElement).disabled).toBe(true);
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Add automation' }));
+    await screen.findByRole('button', { name: 'Add automation' });
+
+    expect(createAutomation).toHaveBeenCalledWith('ws_1', 'Flag abandoned checkouts', 'checkout.abandoned', undefined, 'internal_notification.create');
+  });
+
   it('disables the incompatible pairing in both directions: health trigger with internal notification', () => {
     render(<CreateAutomationForm workspaceId="ws_1" />);
 

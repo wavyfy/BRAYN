@@ -39,6 +39,13 @@ describe('automation actionType', () => {
     expect(result.error?.issues[0].path).toEqual(['actionType']);
   });
 
+  it('only accepts checkout abandonment with the internal notification action', () => {
+    const checkout = { name: 'Abandoned checkout alert', triggerType: 'checkout.abandoned' };
+    expect(createAutomationSchema.safeParse({ ...checkout, actionType: 'internal_notification.create' }).success).toBe(true);
+    expect(createAutomationSchema.safeParse(checkout).success).toBe(false);
+    expect(createAutomationSchema.safeParse({ ...checkout, actionType: 'generate_recommendations' }).success).toBe(false);
+  });
+
   it('rejects unknown actions, including registry actions automation may not run', () => {
     for (const actionType of ['order.refund_request', 'recommendation.dismiss', 'send_whatsapp', '']) {
       expect(createAutomationSchema.safeParse({ name: 'a', actionType }).success).toBe(false);

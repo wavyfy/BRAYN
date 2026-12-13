@@ -52,6 +52,17 @@ describe('ImportantPendingActions', () => {
     expect(screen.queryByRole('link')).toBeNull();
   });
 
+  it('shows a checkout notification without a shopper link or priority badge', () => {
+    render(<ImportantPendingActions workspaceId="ws_1" showCustomerLinks notifications={{ total: 1, items: [notification({
+      type: 'checkout.abandoned', opportunityId: null, canonicalCustomerId: null, priority: null, reason: 'A checkout ended without an order.',
+    })] }} />);
+
+    expect(screen.getByText('Checkout abandoned')).toBeTruthy();
+    expect(screen.getByText('A checkout ended without an order.')).toBeTruthy();
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(screen.queryByText('critical')).toBeNull();
+  });
+
   it('shows an empty state when there are no notifications', () => {
     render(
       <ImportantPendingActions

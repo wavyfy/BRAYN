@@ -15,14 +15,12 @@ const PRIORITIES = ['critical', 'high', 'medium', 'low'] as const;
 /** Every revenue opportunity type the backend detects and accepts in `typeIn` (createAutomationSchema). */
 const TYPES = ['reorder', 'win_back', 'vip_recognition', 'cross_sell', 'upsell', 'bundle'] as const;
 
-/** The only two trigger types wired on the backend today (createAutomationSchema). */
 const TRIGGER_TYPES = [
   { value: 'revenue_opportunity.created', label: 'Revenue opportunity created' },
   { value: 'customer_health.recalculated', label: 'Customer health recalculated' },
+  { value: 'checkout.abandoned', label: 'Checkout abandoned' },
 ] as const;
 type AutomationTriggerType = (typeof TRIGGER_TYPES)[number]['value'];
-
-/** Actions the backend accepts (createAutomationSchema); an internal notification needs the revenue-opportunity trigger. */
 const ACTION_TYPES = [
   { value: 'generate_recommendations', label: 'Generate recommendations' },
   { value: 'internal_notification.create', label: 'Create internal notification' },
@@ -43,6 +41,8 @@ export function CreateAutomationForm({ workspaceId }: { workspaceId: string }) {
   const [error, setError] = useState<string | null>(null);
   const router = useRouter();
   const isRevenueOpportunityTrigger = triggerType === 'revenue_opportunity.created';
+  const isCheckoutTrigger = triggerType === 'checkout.abandoned';
+  const selectedAction = isCheckoutTrigger ? 'internal_notification.create' : actionType;
 
   return (
     <form
@@ -56,12 +56,11 @@ export function CreateAutomationForm({ workspaceId }: { workspaceId: string }) {
             workspaceId,
             name,
             triggerType,
-            // Revenue-opportunity condition fields are meaningless for a health-triggered
-            // automation (matchesHealthConditions() doesn't evaluate them) — never sent for one.
+            // These filters only apply to revenue-opportunity triggers.
             isRevenueOpportunityTrigger
               ? { priorityIn: priorityIn.length > 0 ? priorityIn : undefined, typeIn: typeIn.length > 0 ? typeIn : undefined }
               : undefined,
-            actionType,
+            selectedAction,
           );
           setName('');
           setTriggerType('revenue_opportunity.created');
@@ -97,7 +96,7 @@ export function CreateAutomationForm({ workspaceId }: { workspaceId: string }) {
             onChange={(e) => setTriggerType(e.target.value as AutomationTriggerType)}
           >
             {TRIGGER_TYPES.map(({ value, label }) => (
-              <option key={value} value={value} disabled={actionType === 'internal_notification.create' && value !== 'revenue_opportunity.created'}>
+              <option key={value} value={value} disabled={actionType === 'internal_notification.create' && value === 'customer_health.recalculated'}>
                 {label}
               </option>
             ))}
@@ -108,11 +107,11 @@ export function CreateAutomationForm({ workspaceId }: { workspaceId: string }) {
           <Select
             id="automation-action-type"
             className="w-full"
-            value={actionType}
+            value={selectedAction}
             onChange={(e) => setActionType(e.target.value as AutomationActionType)}
           >
             {ACTION_TYPES.map(({ value, label }) => (
-              <option key={value} value={value} disabled={value === 'internal_notification.create' && !isRevenueOpportunityTrigger}>
+              <option key={value} value={value} disabled={isCheckoutTrigger ? value === 'generate_recommendations' : value === 'internal_notification.create' && !isRevenueOpportunityTrigger}>
                 {label}
               </option>
             ))}

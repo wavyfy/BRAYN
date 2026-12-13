@@ -11,11 +11,9 @@ import {
 } from '../identity-resolution/identity-resolution.service';
 import type { NormalizedCheckoutSignal } from './provider-adapter.interface';
 
-export interface RecordedCheckoutSession {
-  /** False when this provider session was already recorded (one abandonment per session). */
-  created: boolean;
-  canonicalCustomerId: string | null;
-}
+export type RecordedCheckoutSession =
+  | { created: false; canonicalCustomerId: null }
+  | { created: true; checkoutId: string; canonicalCustomerId: string | null };
 
 /**
  * Stores checkout signals from an external checkout provider (doc06 "External Checkout & Payment Signal Sources") and
@@ -74,9 +72,9 @@ export class CheckoutSessionService {
         .onConflictDoNothing({
           target: [checkoutSessions.integrationId, checkoutSessions.externalSessionId],
         })
-        .returning({ canonicalCustomerId: checkoutSessions.canonicalCustomerId });
+        .returning({ checkoutId: checkoutSessions.id, canonicalCustomerId: checkoutSessions.canonicalCustomerId });
 
-      return { created: Boolean(row), canonicalCustomerId: row?.canonicalCustomerId ?? null };
+      return row ? { created: true, ...row } : { created: false, canonicalCustomerId: null };
     });
   }
 }

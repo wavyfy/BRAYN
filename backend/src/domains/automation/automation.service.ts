@@ -16,9 +16,11 @@ import { StructuredLoggerService } from '../../common/logging/structured-logger.
 import type { DomainEvent } from '../../common/events/domain-event';
 import { AiActionControlService } from '../ai-action-control/ai-action-control.service';
 import { ACTION_REGISTRY, type ActionRegistry } from '../ai-action-control/actions.registry';
+import type { ActionExecutionContext } from '../ai-action-control/action-definition';
+import type { CheckoutAbandonedPayload } from '../integration/webhook-event-processor.service';
 import type { RevenueOpportunityCreatedPayload } from '../intelligence-engines/revenue-opportunity.service';
 import type { CustomerHealthRecalculatedPayload } from '../intelligence-engines/customer-health.service';
-import type { CreateAutomationInput } from './dto/create-automation.schema';
+import { invalidAutomationPair, type CreateAutomationInput } from './dto/create-automation.schema';
 import type { UpdateAutomationInput } from './dto/update-automation.schema';
 
 /** Run reason when the same automation + trigger event was already processed. */
@@ -35,9 +37,8 @@ interface AutomationConditions {
 }
 
 /**
- * Business Action Automation (doc16; doc19 Phase 15). Two trigger types
- * and two actions — see automation-definitions schema's doc comment for
- * the allowed pairs. This part deliberately omits:
+ * Business Action Automation (doc16; doc19 Phase 15). See the
+ * automation-definitions schema for allowed pairs. This part deliberately omits:
  *
  * - Scheduling/delay (doc19 item 5) — no automation here needs a delay;
  *   adding a scheduler before anything uses it is speculative (doc18).
@@ -58,8 +59,7 @@ interface AutomationConditions {
  * gate, idempotency, execution, and audit (with a null actor — doc19
  * Phase 15 item 7).
  *
- * Both listeners (`revenue_opportunity.created`, `customer_health.recalculated`)
- * run in-process, in the same tick as their respective emitters
+ * Listeners run in-process, in the same tick as their respective emitters
  * (EventBus is synchronous EventEmitter2 — see EventBus's doc comment),
  * so a failure here must never surface as a failure of the emitting
  * service's own caller.
@@ -75,10 +75,9 @@ export class AutomationService {
 
   async create(workspaceId: string, input: CreateAutomationInput) {
     const triggerType = input.triggerType ?? 'revenue_opportunity.created';
-    // Same rule as createAutomationSchema's refine, for callers that bypass the HTTP boundary.
-    if (input.actionType === 'internal_notification.create' && triggerType !== 'revenue_opportunity.created') {
-      throw new ValidationError('Internal notifications can only be triggered by a new revenue opportunity.');
-    }
+    const actionType = input.actionType ?? 'generate_recommendations';
+    const invalidPair = invalidAutomationPair(triggerType, actionType);
+    if (invalidPair) throw new ValidationError(invalidPair);
     const [automation] = await this.database.client
       .insert(automationDefinitions)
       .values({
@@ -89,7 +88,7 @@ export class AutomationService {
         // this mirrors the same default here rather than depending on the HTTP boundary having run.
         triggerType,
         conditions: input.conditions ?? null,
-        actionType: input.actionType ?? 'generate_recommendations',
+        actionType,
       })
       .returning();
 
@@ -136,17 +135,17 @@ export class AutomationService {
       .orderBy(desc(automationRuns.createdAt));
 
     const retrySafe = this.actionDefinition(automation.actionType).retrySafe;
-    const succeededEvents = new Set(runs.filter((run) => run.status === 'succeeded').map((run) => run.triggerEventId));
+    const succeededKeys = new Set(runs.filter((run) => run.status === 'succeeded').map(runKey));
     const retried = new Set(runs.map((run) => run.retryOfRunId));
     return runs.map((run) => ({
       ...run,
-      retryable: automation.enabled && retrySafe && canRetry(run) && !succeededEvents.has(run.triggerEventId) && !retried.has(run.id),
+      retryable: automation.enabled && retrySafe && canRetry(run) && !succeededKeys.has(runKey(run)) && !retried.has(run.id),
     }));
   }
 
   /**
    * Manual retry (doc16 decision, Nov 2, 2026): re-executes a failed run's stored action input through AI Action
-   * Control under the same `${automationId}:${triggerEventId}` key, recording a new run linked by `retryOfRunId`.
+   * Control under the original idempotency key, recording a new run linked by `retryOfRunId`.
    * Refused (409) for a disabled automation (disabling stops all its actions — decision, Nov 18, 2026), a run that
    * isn't failed, a non-retry-safe action, a permanent failure, a trigger that has already succeeded, or while
    * another attempt is running — none of which execute anything.
@@ -176,9 +175,9 @@ export class AutomationService {
     try {
       const result = await this.executeAction(
         automation.actionType,
-        { workspaceId, customerId: run.canonicalCustomerId },
+        { workspaceId, customerId: run.canonicalCustomerId ?? undefined },
         actionInput,
-        `${automation.id}:${run.triggerEventId}`,
+        `${automation.id}:${runKey(run)}`,
         run.triggerEventId,
       );
       const [created] = await this.database.client.insert(automationRuns).values({ ...retryRow, status: 'succeeded', result }).returning();
@@ -215,7 +214,7 @@ export class AutomationService {
     for (const definition of definitions) {
       try {
         const matched = matchesConditions(definition.conditions as AutomationConditions | null, event.payload);
-        await this.runOne(workspaceId, canonicalCustomerId, definition, event.id, matched, 'Conditions did not match this opportunity.', opportunityId);
+        await this.runOne(workspaceId, canonicalCustomerId, definition, event.id, matched, 'Conditions did not match this opportunity.', opportunityId ? { opportunityId } : null);
       } catch (error) {
         // A run failure is this automation's own concern (recorded below) — it must never
         // propagate back into the detect() call that emitted this event (doc07 tenant/
@@ -266,20 +265,41 @@ export class AutomationService {
     }
   }
 
-  /**
-   * Shared by both trigger handlers — condition-matching is computed by
-   * the caller (each trigger's payload shape differs), this only owns
-   * the skip/execute/record mechanics common to every trigger type.
-   * `opportunityId` is the triggering opportunity (null for health triggers).
-   */
+  @OnEvent('checkout.abandoned')
+  async handleCheckoutAbandoned(event: DomainEvent<CheckoutAbandonedPayload>): Promise<void> {
+    if (!event.workspaceId) return;
+    const workspaceId = event.workspaceId;
+    const { checkoutId } = event.payload;
+    if (!checkoutId) return;
+
+    const definitions = await this.database.client.select().from(automationDefinitions).where(and(
+      eq(automationDefinitions.workspaceId, workspaceId),
+      eq(automationDefinitions.triggerType, 'checkout.abandoned'),
+      eq(automationDefinitions.actionType, 'internal_notification.create'),
+      eq(automationDefinitions.enabled, true),
+    ));
+
+    for (const definition of definitions) {
+      try {
+        await this.runOne(workspaceId, null, definition, event.id, true, '', { checkoutSessionId: checkoutId, automationId: definition.id });
+      } catch (error) {
+        this.logger.event('error', `Automation ${definition.id} run threw unexpectedly`, 'AutomationService', {
+          automationId: definition.id,
+          error: errorMessage(error),
+        });
+      }
+    }
+  }
+
+  /** Shared skip/execute/record mechanics; each listener supplies its own trigger input and condition match. */
   private async runOne(
     workspaceId: string,
-    canonicalCustomerId: string,
+    canonicalCustomerId: string | null,
     definition: typeof automationDefinitions.$inferSelect,
     triggerEventId: string,
     conditionsMatched: boolean,
     skipReason: string,
-    opportunityId: string | null,
+    notificationInput: { opportunityId: string } | { checkoutSessionId: string; automationId: string } | null,
   ): Promise<void> {
     if (!conditionsMatched) {
       await this.database.client.insert(automationRuns).values({
@@ -295,13 +315,16 @@ export class AutomationService {
 
     let actionInput: Record<string, unknown> | null = null;
     try {
-      actionInput = this.buildActionInput(definition.actionType, opportunityId);
-      // Idempotency key derived from infra-assigned ids (this automation + the triggering event),
-      // never from workspaceId/action/input content (doc03 rule 5) — a genuine duplicate delivery
-      // of the same event to the same automation reuses this key and is safely de-duped;
-      // a different event or automation gets its own. A manual retry reuses it too.
-      const idempotencyKey = `${definition.id}:${triggerEventId}`;
-      const result = await this.executeAction(definition.actionType, { workspaceId, customerId: canonicalCustomerId }, actionInput, idempotencyKey, triggerEventId);
+      if (definition.actionType === 'internal_notification.create') {
+        if (!notificationInput) throw new ValidationError('Internal notifications require a new revenue opportunity or an abandoned checkout.');
+        actionInput = notificationInput;
+      } else {
+        actionInput = {};
+      }
+      const idempotencyKey = `${definition.id}:${runKey({ actionInput, triggerEventId })}`;
+      const result = await this.executeAction(
+        definition.actionType, { workspaceId, customerId: canonicalCustomerId ?? undefined }, actionInput, idempotencyKey, triggerEventId,
+      );
       await this.database.client.insert(automationRuns).values({
         workspaceId,
         automationId: definition.id,
@@ -327,16 +350,6 @@ export class AutomationService {
     }
   }
 
-  /** Built from the server-emitted trigger event only — never from AI or client input (#9 decision, Nov 2, 2026). */
-  private buildActionInput(actionType: AutomationActionType, opportunityId: string | null): Record<string, unknown> {
-    if (actionType === 'internal_notification.create') {
-      // Create-time validation rejects any other trigger for this action; this guards rows written before it.
-      if (!opportunityId) throw new ValidationError('internal_notification.create requires a revenue_opportunity.created trigger.');
-      return { opportunityId };
-    }
-    return {};
-  }
-
   private actionDefinition(actionType: AutomationActionType) {
     return actionType === 'internal_notification.create' ? this.registry.internalNotificationCreate : this.registry.generateRecommendations;
   }
@@ -348,7 +361,7 @@ export class AutomationService {
   /** Dispatches on the definition's `actionType`, always through AI Action Control; returns the run's `result`. */
   private async executeAction(
     actionType: AutomationActionType,
-    context: { workspaceId: string; customerId: string },
+    context: ActionExecutionContext,
     actionInput: Record<string, unknown>,
     idempotencyKey: string,
     triggerEventId: string,
@@ -403,6 +416,12 @@ function matchesHealthConditions(): boolean {
 }
 
 type AutomationActionType = (typeof automationDefinitions.$inferSelect)['actionType'];
+
+// An emitter can publish the same stored checkout with a fresh event ID.
+function runKey(run: Pick<AutomationRun, 'actionInput' | 'triggerEventId'>): string {
+  const checkoutSessionId = (run.actionInput as { checkoutSessionId?: string } | null)?.checkoutSessionId;
+  return checkoutSessionId ? `checkout:${checkoutSessionId}` : run.triggerEventId;
+}
 
 /** A failed run whose stored input can be re-executed and whose failure wasn't permanent. */
 function canRetry(run: AutomationRun): boolean {

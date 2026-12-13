@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { automationDefinitions } from '../../../database/schema/automation-definitions';
 
 /** Mirrors RevenueOpportunityService's `OpportunityPriority`/`OpportunityType` — the only condition inputs available today. */
 const opportunityPriorities = ['critical', 'high', 'medium', 'low'] as const;
@@ -12,17 +13,24 @@ export const automationConditionsSchema = z
   })
   .optional();
 
-/** The only two real trigger types wired today (see automation-definitions schema's doc comment). */
-const automationTriggerTypes = ['revenue_opportunity.created', 'customer_health.recalculated'] as const;
+const automationTriggerTypes = automationDefinitions.triggerType.enumValues;
+export const automationActionTypes = automationDefinitions.actionType.enumValues;
 
-/** Actions an automation may run (see automation-definitions schema's doc comment). */
-export const automationActionTypes = ['generate_recommendations', 'internal_notification.create'] as const;
+type TriggerType = (typeof automationTriggerTypes)[number];
+type ActionType = (typeof automationActionTypes)[number];
+
+export function invalidAutomationPair(triggerType: TriggerType, actionType: ActionType): string | undefined {
+  if (triggerType === 'checkout.abandoned' && actionType !== 'internal_notification.create') {
+    return 'Abandoned checkouts can only create internal notifications.';
+  }
+  if (triggerType === 'customer_health.recalculated' && actionType === 'internal_notification.create') {
+    return 'Internal notifications require a new revenue opportunity or an abandoned checkout.';
+  }
+}
 
 /**
  * `triggerType` and `actionType` default to the original pair for callers
  * that don't set them, preserving existing behavior exactly.
- * `internal_notification.create` needs a triggering opportunity, so it is
- * only valid with `revenue_opportunity.created` (#9 decision, Nov 2, 2026).
  */
 export const createAutomationSchema = z
   .object({
@@ -31,9 +39,9 @@ export const createAutomationSchema = z
     actionType: z.enum(automationActionTypes).default('generate_recommendations'),
     conditions: automationConditionsSchema,
   })
-  .refine((value) => !(value.actionType === 'internal_notification.create' && value.triggerType !== 'revenue_opportunity.created'), {
-    message: 'Internal notifications can only be triggered by a new revenue opportunity.',
-    path: ['actionType'],
+  .superRefine(({ triggerType, actionType }, ctx) => {
+    const message = invalidAutomationPair(triggerType, actionType);
+    if (message) ctx.addIssue({ code: 'custom', message, path: ['actionType'] });
   });
 
 /**

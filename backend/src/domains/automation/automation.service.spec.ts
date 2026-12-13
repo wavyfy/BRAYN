@@ -583,7 +583,7 @@ describe('AutomationService', () => {
 
       expect(aiActionControl.executeForAutomation).not.toHaveBeenCalled();
       expect(insertChain.values).toHaveBeenCalledWith(
-        expect.objectContaining({ status: 'failed', reason: 'internal_notification.create requires a revenue_opportunity.created trigger.' }),
+        expect.objectContaining({ status: 'failed', reason: 'Internal notifications require a new revenue opportunity or an abandoned checkout.' }),
       );
     });
 

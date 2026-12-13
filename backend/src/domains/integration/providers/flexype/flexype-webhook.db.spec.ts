@@ -216,6 +216,7 @@ describe('FlexyPe webhook intake (real DB)', { timeout: 90_000 }, () => {
       type: 'checkout.abandoned',
       workspaceId: ws.a,
       payload: {
+        checkoutId: expect.stringMatching(/^[0-9a-f-]{36}$/),
         stage: 'PAYMENT_INITIATED',
         currency: 'INR',
         itemCount: 2,

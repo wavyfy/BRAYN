@@ -62,6 +62,8 @@ function reviveDates(value: unknown, key = ''): unknown {
 export interface CheckoutAbandonedPayload {
   integrationId: string;
   checkoutSessionId: string;
+  /** Internal row id, independent of the provider's session identifier. */
+  checkoutId: string;
   stage: string;
   occurredAt: string;
   currency: string | null;
@@ -374,6 +376,7 @@ export class WebhookEventProcessorService implements OnModuleDestroy {
             payload: {
               integrationId,
               checkoutSessionId: payload.data.sessionId,
+              checkoutId: recorded.checkoutId,
               stage: payload.data.stage,
               occurredAt: new Date(payload.data.occurredAt).toISOString(),
               currency: payload.data.currency,

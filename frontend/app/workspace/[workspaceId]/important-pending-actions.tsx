@@ -10,11 +10,11 @@ import { opportunityTypeLabel } from './customers/[canonicalCustomerId]/revenue-
 export type InternalNotification = {
   id: string;
   createdAt: string;
-  opportunityId: string;
-  canonicalCustomerId: string;
-  type: string;
-  priority: Priority;
-  reason: string;
+  opportunityId: string | null;
+  canonicalCustomerId: string | null;
+  type: string | null;
+  priority: Priority | null;
+  reason: string | null;
 };
 
 export type NotificationsPage = { items: InternalNotification[]; total: number };
@@ -35,7 +35,7 @@ export function ImportantPendingActions({
   return (
     <Block
         title="Important pending actions"
-        description="Opportunities your automations flagged for attention."
+        description="Updates your automations flagged for attention."
         count={notifications && notifications.total > 0 ? `${notifications.total} total` : undefined}
         bodyClassName="px-5 py-2"
     >
@@ -47,7 +47,7 @@ export function ImportantPendingActions({
       ) : notifications.items.length === 0 ? (
         <EmptyState
           title="Nothing flagged yet"
-          message="Create an automation with the “Create internal notification” action to see opportunities here."
+          message="Create an automation with the “Create internal notification” action to see notifications here."
           className="py-8"
         />
       ) : (
@@ -56,15 +56,17 @@ export function ImportantPendingActions({
             <li key={notification.id} className="flex items-start justify-between gap-3 py-2.5">
               <div className="min-w-0 space-y-0.5">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-[13px] font-medium text-foreground">{opportunityTypeLabel(notification.type)}</span>
-                  <PriorityBadge priority={notification.priority} />
+                  <span className="text-[13px] font-medium text-foreground">
+                    {notification.type === 'checkout.abandoned' ? 'Checkout abandoned' : opportunityTypeLabel(notification.type ?? '')}
+                  </span>
+                  {notification.priority && <PriorityBadge priority={notification.priority} />}
                 </div>
                 <p className="text-[13px] text-foreground/80">{notification.reason}</p>
                 <p className="text-xs text-muted-foreground" title={formatDateTime(notification.createdAt)}>
                   {formatRelative(notification.createdAt)}
                 </p>
               </div>
-              {showCustomerLinks && (
+              {showCustomerLinks && notification.canonicalCustomerId && (
                 <Link
                   href={`/workspace/${workspaceId}/customers/${notification.canonicalCustomerId}`}
                   className="shrink-0 text-[13px] font-medium text-accent hover:underline"
