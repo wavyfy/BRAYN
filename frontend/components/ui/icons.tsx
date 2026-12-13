@@ -52,6 +52,17 @@ export const KnowledgeIcon = (p: P) => (
     <path d="M4 20.5A2.5 2.5 0 0 1 6.5 18H20v3H6.5M9 8h7" />
   </Icon>
 );
+export const AskIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-6l-5 4v-4H6a2 2 0 0 1-2-2V5Z" />
+  </Icon>
+);
+export const SparkIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M11 3c.6 4.6 2.4 6.4 7 7-4.6.6-6.4 2.4-7 7-.6-4.6-2.4-6.4-7-7 4.6-.6 6.4-2.4 7-7Z" />
+    <path d="M18.5 15.5c.2 1.8.9 2.5 2.5 2.7-1.6.3-2.3 1-2.5 2.8-.2-1.8-.9-2.5-2.5-2.8 1.6-.2 2.3-.9 2.5-2.7Z" />
+  </Icon>
+);
 export const AutomationsIcon = (p: P) => (
   <Icon {...p}>
     <path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z" />
@@ -123,5 +134,59 @@ export const ShipmentIcon = (p: P) => (
     <path d="M3 7h11v9H3zM14 10h4l3 3v3h-7" />
     <circle cx="7" cy="17.5" r="1.5" />
     <circle cx="17" cy="17.5" r="1.5" />
+  </Icon>
+);
+export const MenuIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M4 7h16M4 12h16M4 17h16" />
+  </Icon>
+);
+export const CloseIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="m6 6 12 12M18 6 6 18" />
+  </Icon>
+);
+export const PanelLeftIcon = (p: P) => (
+  <Icon {...p}>
+    <rect x="3.5" y="4.5" width="17" height="15" rx="2" />
+    <path d="M9 4.5v15" />
+  </Icon>
+);
+export const SettingsIcon = (p: P) => (
+  <Icon {...p}>
+    <circle cx="12" cy="12" r="3" />
+    <path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M18.4 5.6l-1.8 1.8M7.4 16.6l-1.8 1.8" />
+  </Icon>
+);
+
+export const PlusIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M12 5v14M5 12h14" />
+  </Icon>
+);
+
+export const RefreshIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M20 11a8 8 0 0 0-14.3-4.5L4 8.5M4 4v4.5h4.5M4 13a8 8 0 0 0 14.3 4.5l1.7-2M20 20v-4.5h-4.5" />
+  </Icon>
+);
+
+export const SunIcon = (p: P) => (
+  <Icon {...p}>
+    <circle cx="12" cy="12" r="4" />
+    <path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4" />
+  </Icon>
+);
+
+export const MoonIcon = (p: P) => (
+  <Icon {...p}>
+    <path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5Z" />
+  </Icon>
+);
+
+export const MonitorIcon = (p: P) => (
+  <Icon {...p}>
+    <rect x="3" y="4" width="18" height="12" rx="2" />
+    <path d="M8 20h8M12 16v4" />
   </Icon>
 );

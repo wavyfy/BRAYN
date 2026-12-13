@@ -1,8 +1,8 @@
 import Link from 'next/link';
-import { Card } from '@/components/ui/card';
-import { SectionHeader } from '@/components/ui/section';
+import { Block } from '@/components/ui/section';
 import { EmptyState } from '@/components/ui/empty-state';
 import { ErrorText } from '@/components/ui/alert';
+import { RetryButton } from '@/components/retry-button';
 import { PriorityBadge, type Priority } from '@/components/ui/priority-badge';
 import { formatDateTime, formatRelative } from '@/lib/format';
 import { opportunityTypeLabel } from './customers/[canonicalCustomerId]/revenue-opportunities';
@@ -23,17 +23,26 @@ export type NotificationsPage = { items: InternalNotification[]; total: number }
  * Dashboard → Important pending actions (doc24; decision Nov 2, 2026): the newest internal notifications created by
  * automation, plus the total. `notifications` is null when the request failed — the rest of the dashboard still renders.
  */
-export function ImportantPendingActions({ workspaceId, notifications }: { workspaceId: string; notifications: NotificationsPage | null }) {
+export function ImportantPendingActions({
+  workspaceId,
+  notifications,
+  showCustomerLinks,
+}: {
+  workspaceId: string;
+  notifications: NotificationsPage | null;
+  showCustomerLinks: boolean;
+}) {
   return (
-    <Card className="p-5">
-      <SectionHeader
+    <Block
         title="Important pending actions"
         description="Opportunities your automations flagged for attention."
         count={notifications && notifications.total > 0 ? `${notifications.total} total` : undefined}
-      />
+        bodyClassName="px-5 py-2"
+    >
       {notifications === null ? (
-        <div className="mt-4">
-          <ErrorText>Could not load notifications. Refresh the page to try again.</ErrorText>
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          <ErrorText>Could not load notifications.</ErrorText>
+          <RetryButton />
         </div>
       ) : notifications.items.length === 0 ? (
         <EmptyState
@@ -42,7 +51,7 @@ export function ImportantPendingActions({ workspaceId, notifications }: { worksp
           className="py-8"
         />
       ) : (
-        <ul className="mt-3 divide-y divide-border">
+        <ul className="divide-y divide-border">
           {notifications.items.map((notification) => (
             <li key={notification.id} className="flex items-start justify-between gap-3 py-2.5">
               <div className="min-w-0 space-y-0.5">
@@ -55,16 +64,18 @@ export function ImportantPendingActions({ workspaceId, notifications }: { worksp
                   {formatRelative(notification.createdAt)}
                 </p>
               </div>
-              <Link
-                href={`/workspace/${workspaceId}/customers/${notification.canonicalCustomerId}`}
-                className="shrink-0 text-[13px] font-medium text-accent hover:underline"
-              >
-                View customer
-              </Link>
+              {showCustomerLinks && (
+                <Link
+                  href={`/workspace/${workspaceId}/customers/${notification.canonicalCustomerId}`}
+                  className="shrink-0 text-[13px] font-medium text-accent hover:underline"
+                >
+                  View customer
+                </Link>
+              )}
             </li>
           ))}
         </ul>
       )}
-    </Card>
+    </Block>
   );
 }

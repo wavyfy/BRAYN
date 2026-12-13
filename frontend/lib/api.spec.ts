@@ -70,7 +70,7 @@ describe('apiFetch', () => {
 
     expect(error).toBeInstanceOf(ApiError);
     expect(error.status).toBe(502);
-    expect(error.message).toBe('Request failed with status 502.');
+    expect(error.message).toBe('BRAYN could not complete the request. Please try again.');
   });
 
   describe('Content-Type header (doc 20 Part 30B)', () => {

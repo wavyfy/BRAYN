@@ -38,6 +38,56 @@ describe('OnboardingChecklist', () => {
     expect(screen.getByText(/Ask a workspace owner or admin/)).toBeTruthy();
   });
 
+  it('before a store is connected it shows the platform choice, what to expect and the optional signals', () => {
+    render(<OnboardingChecklist workspaceId="ws_1" state={deriveOnboarding([], null)} canManage />);
+
+    const platforms = screen.getByRole('group', { name: 'Commerce platform' });
+    expect(platforms.textContent).toContain('Supported');
+    expect(platforms.textContent).toContain('Coming soon');
+    expect(screen.getByText(/Have your store's .myshopify.com address ready/)).toBeTruthy();
+    expect(screen.getByRole('progressbar', { name: 'Setup progress' }).getAttribute('aria-valuenow')).toBe('0');
+    const optional = screen.getByLabelText('Optional setup');
+    expect(optional.textContent).toContain('Website tracking');
+    expect(optional.textContent).toContain('Not set up');
+    expect(optional.textContent).toContain('Checkout provider (FlexyPe)');
+    expect(optional.querySelector('a')).toBeNull();
+  });
+
+  it('members without manage rights see the platform choice but no setup guidance or action', () => {
+    render(<OnboardingChecklist workspaceId="ws_1" state={deriveOnboarding([], null)} canManage={false} />);
+
+    expect(screen.queryByText(/Have your store's .myshopify.com address ready/)).toBeNull();
+    expect(screen.queryByRole('link')).toBeNull();
+  });
+
+  it('once a store is connected the platform choice is gone and progress advances; tracking shows as connected', () => {
+    const state = deriveOnboarding(
+      [
+        { provider: 'shopify', status: 'connected' },
+        { provider: 'website_tracking', status: 'connected' },
+      ],
+      null,
+    );
+    render(<OnboardingChecklist workspaceId="ws_1" state={state} canManage />);
+
+    expect(screen.queryByRole('group', { name: 'Commerce platform' })).toBeNull();
+    expect(screen.getByRole('progressbar', { name: 'Setup progress' }).getAttribute('aria-valuenow')).toBe('1');
+    expect(screen.getByLabelText('Optional setup').textContent).toContain('Connected');
+  });
+
+  it('complete without tracking confirms setup and says FlexyPe is coming soon', () => {
+    render(
+      <OnboardingChecklist
+        workspaceId="ws_1"
+        state={deriveOnboarding([{ provider: 'shopify', status: 'connected' }], succeeded)}
+        canManage
+      />,
+    );
+
+    expect(screen.getByText(/Store setup complete\. 42 records imported\./)).toBeTruthy();
+    expect(screen.getByText(/FlexyPe\) is coming soon/)).toBeTruthy();
+  });
+
   it('a failed import shows the error detail and points to the retry', () => {
     const state = deriveOnboarding([{ provider: 'shopify', status: 'connected' }], {
       status: 'failed',

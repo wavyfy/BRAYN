@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { describe, expect, it, vi, afterEach } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { clickInDialog } from '@/components/ui/dialog-test-utils';
 import { ApiError } from '@/lib/api';
 
 const { apiFetch, refresh, approveAiActionRequest, denyAiActionRequest } = vi.hoisted(() => ({
@@ -40,7 +41,7 @@ describe('AiActionsPage', () => {
 
     render(await AiActionsPage({ params: Promise.resolve({ workspaceId: 'ws_1' }) }));
 
-    expect(screen.getByText('No AI actions have been requested yet.')).toBeTruthy();
+    expect(screen.getByText(/No AI actions have been requested yet\./)).toBeTruthy();
   });
 
   it('represents an executed low-risk action', async () => {
@@ -185,11 +186,11 @@ describe('AiActionsPage', () => {
     it('refreshes the list after a successful approve decision', async () => {
       apiFetch.mockResolvedValueOnce([pendingRequest]);
       approveAiActionRequest.mockResolvedValueOnce(undefined);
-      vi.spyOn(window, 'confirm').mockReturnValue(true);
 
       render(await AiActionsPage({ params: Promise.resolve({ workspaceId: 'ws_1' }) }));
       fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
-      await screen.findByRole('button', { name: 'Approve' });
+      await clickInDialog('Approve');
+      await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
 
       expect(approveAiActionRequest).toHaveBeenCalledWith('ws_1', 'req_3');
       expect(refresh).toHaveBeenCalledTimes(1);
@@ -254,7 +255,6 @@ describe('AiActionsPage — order.refund_request (#8, Phase 1 simulation)', () =
   });
 
   it('confirms a refund approval as simulated-only; other actions keep the generic confirmation', async () => {
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     apiFetch.mockResolvedValueOnce([
       refund({ id: 'p', approvalState: 'pending', executionStatus: 'blocked_approval' }),
       { ...pendingRequest, id: 'other' },
@@ -264,12 +264,33 @@ describe('AiActionsPage — order.refund_request (#8, Phase 1 simulation)', () =
     const [refundApprove, otherApprove] = screen.getAllByRole('button', { name: 'Approve' });
 
     fireEvent.click(refundApprove!);
-    expect(confirm).toHaveBeenLastCalledWith(
+    expect((await screen.findByRole('dialog')).textContent).toContain(
       'Approve this refund request? This only records a simulated refund — no refund will be processed with the store.',
     );
+    await clickInDialog('Cancel');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     fireEvent.click(otherApprove!);
-    expect(confirm).toHaveBeenLastCalledWith('Approve this action? It will execute immediately.');
+    expect((await screen.findByRole('dialog')).textContent).toContain('Approve this action? It will execute immediately.');
+    await clickInDialog('Cancel');
     expect(approveAiActionRequest).not.toHaveBeenCalled();
-    confirm.mockRestore();
+  });
+
+  it('lists requests awaiting approval first, summarises counts and keeps the time visible on small screens', async () => {
+    const older = { ...pendingRequest, id: 'req_old', action: 'old.pending', createdAt: '2026-01-01T00:00:00.000Z' };
+    const done = { ...older, id: 'req_done', action: 'done.action', approvalState: 'not_required' as const, executionStatus: 'executed' as const, createdAt: '2026-02-01T00:00:00.000Z' };
+    apiFetch.mockResolvedValueOnce([done, older]);
+
+    render(await AiActionsPage({ params: Promise.resolve({ workspaceId: 'ws_1' }) }));
+
+    // The pending request sits in the inbox above; completed ones fall to the history table.
+    expect(screen.getByRole('heading', { name: 'Awaiting your decision' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Decision history' })).toBeTruthy();
+    const rows = screen.getAllByRole('row').slice(1);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.textContent).toContain('done action');
+    const items = screen.getAllByRole('listitem');
+    expect(items[0]?.textContent).toContain('old pending');
+    expect(screen.getByText(/2 requests · 1 awaiting approval · 0 failed · 0 blocked/)).toBeTruthy();
+    expect(document.querySelectorAll('p.md\\:hidden').length).toBe(1);
   });
 });

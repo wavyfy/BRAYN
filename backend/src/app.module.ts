@@ -26,6 +26,7 @@ import { AiAgentsModule } from './domains/ai-agents/ai-agents.module';
 import { AiActionControlModule } from './domains/ai-action-control/ai-action-control.module';
 import { ConversationModule } from './domains/conversation/conversation.module';
 import { AutomationModule } from './domains/automation/automation.module';
+import { BillingModule } from './domains/billing/billing.module';
 
 @Module({
   imports: [
@@ -51,6 +52,7 @@ import { AutomationModule } from './domains/automation/automation.module';
     AiActionControlModule,
     ConversationModule,
     AutomationModule,
+    BillingModule,
   ],
   controllers: [AppController],
   providers: [

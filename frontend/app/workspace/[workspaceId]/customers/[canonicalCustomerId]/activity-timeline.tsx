@@ -1,3 +1,4 @@
+import { formatMoney } from '@/lib/money';
 import type { ComponentType, SVGProps } from 'react';
 import { EmptyState } from '@/components/ui/empty-state';
 import { CancelIcon, CursorIcon, OrderIcon, RefundIcon, ShipmentIcon, UserPlusIcon } from '@/components/ui/icons';
@@ -43,7 +44,7 @@ const typeStyle: Record<ActivityEntry['type'], { icon: ComponentType<SVGProps<SV
   refund_processed: { icon: RefundIcon, className: 'bg-warning/10 text-warning ring-warning/20' },
   fulfillment: { icon: ShipmentIcon, className: 'bg-subtle text-foreground/70 ring-border' },
   website_activity: { icon: CursorIcon, className: 'bg-info/10 text-info ring-info/20' },
-  customer_created: { icon: UserPlusIcon, className: 'bg-subtle text-foreground/60 ring-border' },
+  customer_created: { icon: UserPlusIcon, className: 'bg-subtle text-foreground/65 ring-border' },
   checkout_abandoned: { icon: OrderIcon, className: 'bg-warning/10 text-warning ring-warning/20' },
 };
 
@@ -60,7 +61,7 @@ function ActivityLabel({ entry }: { entry: ActivityEntry }) {
       return (
         <span className="text-foreground">
           Order placed via <span className="capitalize">{entry.provider}</span>
-          {entry.totalPrice && <span className="font-semibold tabular-nums"> · {entry.totalPrice}</span>}
+          {entry.totalPrice && <span className="font-semibold tabular-nums"> · {formatMoney(entry.totalPrice)}</span>}
         </span>
       );
     case 'customer_created':

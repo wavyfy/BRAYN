@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { clickInDialog } from '@/components/ui/dialog-test-utils';
 
 const { refresh, connectIntegration, disconnectIntegration, generateWebsiteTrackingIdentitySecret, generateWebsiteTrackingWriteKey, setWebsiteTrackingAllowedOrigins } = vi.hoisted(() => ({
   generateWebsiteTrackingIdentitySecret: vi.fn(),
@@ -44,7 +45,6 @@ describe('WebsiteTrackingConnect', () => {
 describe('WebsiteTrackingSetup', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
   });
   afterEach(cleanup);
 
@@ -88,16 +88,16 @@ describe('WebsiteTrackingSetup', () => {
     expect(screen.getByText(/data-api-base="https:\/\/api.brayn.test"/)).toBeTruthy();
     expect(screen.getByText(/data-workspace-id="ws_1"/)).toBeTruthy();
     // No confirmation needed when there is no key to break yet.
-    expect(window.confirm).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('asks before rotating an existing key, and does nothing if declined', () => {
-    vi.mocked(window.confirm).mockReturnValue(false);
+  it('asks before rotating an existing key, and does nothing if declined', async () => {
     render(<WebsiteTrackingSetup workspaceId="ws_1" settings={{ ...unconfigured, writeKeyConfigured: true }} />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Rotate write key' }));
 
-    expect(window.confirm).toHaveBeenCalled();
+    await clickInDialog('Cancel');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(generateWebsiteTrackingWriteKey).not.toHaveBeenCalled();
   });
 
@@ -122,7 +122,6 @@ describe('WebsiteTrackingSetup — one-time values stay until saved (regression)
   const writeText = vi.fn();
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
     writeText.mockResolvedValue(undefined);
   });

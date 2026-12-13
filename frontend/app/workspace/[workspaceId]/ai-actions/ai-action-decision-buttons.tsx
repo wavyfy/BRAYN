@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { approveAiActionRequest, denyAiActionRequest } from '@/app/actions';
 import { Button } from '@/components/ui/button';
+import { useConfirm } from '@/components/ui/dialog';
 import { ErrorText } from '@/components/ui/alert';
 
 /**
@@ -27,18 +28,18 @@ export function AiActionDecisionButtons({
   const [pending, setPending] = useState<'approve' | 'deny' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const router = useRouter();
+  const { confirm, dialog } = useConfirm();
 
   async function decide(decision: 'approve' | 'deny') {
-    setPending(decision);
     setError(null);
     try {
       if (decision === 'approve') {
-        if (!window.confirm(confirmMessage)) {
-          setPending(null);
-          return;
-        }
+        // Stay enabled while the dialog is open: a disabled trigger cannot take focus back when the dialog closes.
+        if (!(await confirm({ title: 'Approve this action?', message: confirmMessage, confirmLabel: 'Approve' }))) return;
+        setPending('approve');
         await approveAiActionRequest(workspaceId, requestId);
       } else {
+        setPending('deny');
         await denyAiActionRequest(workspaceId, requestId);
       }
       router.refresh();
@@ -52,14 +53,15 @@ export function AiActionDecisionButtons({
   return (
     <div className="mt-2 flex flex-col items-start gap-1">
       <div className="flex gap-2">
-        <Button size="sm" variant="primary" disabled={pending !== null} onClick={() => decide('approve')}>
+        <Button size="sm" variant="primary" disabled={pending !== null} loading={pending === 'approve'} onClick={() => decide('approve')}>
           {pending === 'approve' ? 'Approving…' : 'Approve'}
         </Button>
-        <Button size="sm" variant="danger" disabled={pending !== null} onClick={() => decide('deny')}>
+        <Button size="sm" variant="danger" disabled={pending !== null} loading={pending === 'deny'} onClick={() => decide('deny')}>
           {pending === 'deny' ? 'Denying…' : 'Deny'}
         </Button>
       </div>
       {error && <ErrorText>{error}</ErrorText>}
+    {dialog}
     </div>
   );
 }

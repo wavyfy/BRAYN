@@ -3,11 +3,17 @@ import { apiFetch, ApiError } from '@/lib/api';
 import { Card } from '@/components/ui/card';
 import { ApiErrorState } from '@/components/api-error-state';
 import { PageBody, PageHeader } from '@/components/ui/page-header';
-import { StatusBadge, StatusDot, type BadgeTone } from '@/components/ui/status-badge';
+import { StatusBadge, type BadgeTone } from '@/components/ui/status-badge';
+import { CursorIcon, IntegrationsIcon, OrderIcon } from '@/components/ui/icons';
+import { SectionGroup } from '@/components/ui/section';
 import { ConnectForm } from './connect-form';
 import { ShopifyConnect } from './shopify-connect';
 import { IntegrationActions, type ImportRun } from './integration-actions';
 import { WooCommerceWebhookSetup, type WooCommerceWebhookSettings } from './woocommerce-webhook-setup';
+import { FlexyPeConnect, FlexyPeSetup, type FlexyPeWebhookSettings } from './flexype-setup';
+import { flexypeUiEnabled } from '@/lib/flexype-ui';
+import { ShopifyPixelSetup } from './shopify-pixel-setup';
+import type { ShopifyPixelState } from '@/app/actions';
 import { WebsiteTrackingConnect, WebsiteTrackingSetup, type WebsiteTrackingSettings } from './website-tracking-setup';
 
 type Integration = {
@@ -18,6 +24,14 @@ type Integration = {
   lastSyncError: string | null;
 };
 type WorkspaceSummary = { id: string; role: string };
+
+// The card's left rail carries the connection state at a glance; the badge spells it out.
+const statusRail: Record<Integration['status'], string> = {
+  connected: 'border-l-accent',
+  syncing: 'border-l-info',
+  error: 'border-l-danger',
+  disconnected: 'border-l-border-strong',
+};
 
 const statusTone: Record<Integration['status'], BadgeTone> = {
   connected: 'success',
@@ -44,6 +58,7 @@ function ProviderCard({
   manage,
   setup,
   comingSoon = false,
+  icon,
 }: {
   workspaceId: string;
   provider: string;
@@ -62,40 +77,47 @@ function ProviderCard({
    * existing connection keeps its controls and is labelled not yet verified.
    */
   comingSoon?: boolean;
+  /** A generic glyph for providers that are not a named store platform, so they never share a tile letter with one. */
+  icon?: ReactNode;
 }) {
   const isLive = integration && integration.status !== 'disconnected';
   const status = integration?.status ?? 'disconnected';
 
   return (
-    <Card className="flex flex-col">
-      <div className="flex items-start justify-between gap-4 px-5 pb-4 pt-5">
-        <div className="flex min-w-0 items-start gap-3">
-          <span aria-hidden className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-subtle text-sm font-semibold text-foreground/70 ring-1 ring-inset ring-border">
-            {providerLabel.charAt(0)}
-          </span>
-          <div className="min-w-0">
-            <h2 className="text-sm font-semibold text-foreground">{providerLabel}</h2>
-            <p className="mt-0.5 text-[13px] text-muted-foreground">{description}</p>
-          </div>
+    // A row, not a tile: identity and state on the left, the controls it unlocks on the right.
+    <Card className={`overflow-hidden border-l-[3px] ${statusRail[status]}`}>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3 border-b border-border bg-accent-soft/40 px-5 py-4">
+        <span aria-hidden className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-ink font-display text-lg text-ink-foreground shadow-panel">
+          {icon ?? providerLabel.charAt(0)}
+        </span>
+        <div className="min-w-0 flex-1 basis-56">
+          <h2 className="text-[15px] font-semibold text-foreground">{providerLabel}</h2>
+          <p className="mt-0.5 text-[13px] leading-5 text-muted-foreground">{description}</p>
         </div>
         {comingSoon && !isLive ? (
-          <StatusBadge tone="neutral" className="shrink-0">
+          <StatusBadge tone="neutral" className="w-fit">
             Coming soon
           </StatusBadge>
         ) : (
-          <StatusDot tone={statusTone[status]} className="shrink-0 capitalize">
+          <StatusBadge tone={statusTone[status]} dot className="w-fit capitalize">
             {status}
-          </StatusDot>
+          </StatusBadge>
         )}
       </div>
-      <div className="flex-1 border-t border-border bg-subtle/40 px-5 py-4">
+      <div className="px-5 py-5">
         {comingSoon && isLive && (
           <p className="mb-3 text-[13px] text-warning">Not yet verified with a real store — existing connection kept as is.</p>
         )}
         {comingSoon && !isLive ? (
           <p className="text-[13px] text-muted-foreground">Coming soon. {providerLabel} support is being verified with real stores before it opens for new connections.</p>
         ) : !canManage ? (
-          <p className="text-[13px] text-muted-foreground">{isLive ? `Connected. Ask an owner or admin to manage this integration.` : 'Not connected.'}</p>
+          <p className="text-[13px] text-muted-foreground">
+            {status === 'error'
+              ? 'This connection has an error, so store data may be out of date. Ask an owner or admin to fix it.'
+              : isLive
+                ? 'Connected. Ask an owner or admin to manage this integration.'
+                : 'Not connected.'}
+          </p>
         ) : isLive && manage ? (
           manage
         ) : isLive ? (
@@ -158,8 +180,14 @@ export default async function IntegrationsPage(props: {
   const websiteTracking = integrations.find((i) => i.provider === 'website_tracking') ?? null;
   const websiteTrackingLive = websiteTracking !== null && websiteTracking.status !== 'disconnected';
 
+  const flexype = integrations.find((i) => i.provider === 'flexype') ?? null;
+  const flexypeLive = flexype !== null && flexype.status !== 'disconnected';
+  // An existing connection keeps its controls even with the UI flag off.
+  const flexypeAvailable = flexypeLive || flexypeUiEnabled();
+
   const woocommerceLive = woocommerce !== null && woocommerce.status !== 'disconnected';
-  const [shopifyImport, woocommerceImport, websiteTrackingSettings, woocommerceWebhookSettings] = await Promise.all([
+  const shopifyLive = shopify !== null && shopify.status !== 'disconnected';
+  const [shopifyImport, woocommerceImport, websiteTrackingSettings, woocommerceWebhookSettings, shopifyPixel, flexypeSettings] = await Promise.all([
     shopify && shopify.status !== 'disconnected' ? apiFetch(`/api/v1/workspaces/${workspaceId}/integrations/shopify/import`) : null,
     woocommerce && woocommerce.status !== 'disconnected' ? apiFetch(`/api/v1/workspaces/${workspaceId}/integrations/woocommerce/import`) : null,
     // Settings are owner/admin-only on the backend, same as the controls that use them.
@@ -167,13 +195,20 @@ export default async function IntegrationsPage(props: {
     woocommerceLive && canManage
       ? (apiFetch(`/api/v1/workspaces/${workspaceId}/integrations/woocommerce/webhook-setup`) as Promise<WooCommerceWebhookSettings>)
       : null,
+    // A pixel-status failure must never take the page down; the card simply stays hidden.
+    shopifyLive && canManage
+      ? (apiFetch(`/api/v1/workspaces/${workspaceId}/website-tracking/pixel`) as Promise<ShopifyPixelState>).catch(() => null)
+      : null,
+    flexypeLive && canManage
+      ? (apiFetch(`/api/v1/workspaces/${workspaceId}/integrations/flexype/webhook-setup`) as Promise<FlexyPeWebhookSettings>)
+      : null,
   ]);
 
   return (
     <main>
       <PageHeader title="Integrations" description="The stores BRAYN imports customers, orders and products from, and BRAYN's own website tracking." />
 
-      <PageBody className="space-y-4">
+      <PageBody className="space-y-8">
         {searchParams.shopify === 'connected' && (
           <p role="status" className="rounded-lg bg-success/[0.07] px-3 py-2 text-[13px] text-success ring-1 ring-inset ring-success/20">
             Shopify connected.
@@ -185,9 +220,7 @@ export default async function IntegrationsPage(props: {
           </p>
         )}
 
-      <h2 className="text-sm font-semibold text-foreground">Commerce platform</h2>
-      <p className="-mt-2 text-[13px] text-muted-foreground">Choose the platform your store runs on. BRAYN needs one connected store for customer intelligence.</p>
-      <div className="grid grid-cols-1 items-stretch gap-5 xl:grid-cols-2">
+      <SectionGroup icon={<IntegrationsIcon />} title="Commerce platform" description="Choose the platform your store runs on. BRAYN needs one connected store for customer intelligence.">
         <ProviderCard
           workspaceId={workspaceId}
           provider="shopify"
@@ -197,6 +230,7 @@ export default async function IntegrationsPage(props: {
           latestImport={shopifyImport}
           canManage={canManage}
           connect={<ShopifyConnect workspaceId={workspaceId} />}
+          setup={shopifyPixel && <ShopifyPixelSetup workspaceId={workspaceId} state={shopifyPixel} />}
         />
 
         <ProviderCard
@@ -223,14 +257,13 @@ export default async function IntegrationsPage(props: {
           setup={woocommerceWebhookSettings && <WooCommerceWebhookSetup workspaceId={workspaceId} settings={woocommerceWebhookSettings} />}
         />
 
-      </div>
+      </SectionGroup>
 
-      <h2 className="pt-2 text-sm font-semibold text-foreground">Optional</h2>
-      <p className="-mt-2 text-[13px] text-muted-foreground">Extra signals that enrich customer intelligence. None of these is required.</p>
-      <div className="grid grid-cols-1 items-stretch gap-5 xl:grid-cols-2">
+      <SectionGroup className="border-t border-border pt-8" icon={<CursorIcon />} title="Optional" description="Extra signals that enrich customer intelligence. None of these is required.">
         <ProviderCard
           workspaceId={workspaceId}
           provider="website_tracking"
+          icon={<CursorIcon width={18} height={18} />}
           providerLabel="Website tracking"
           description="Storefront page views and activity, captured by BRAYN's own script."
           integration={websiteTracking}
@@ -240,23 +273,40 @@ export default async function IntegrationsPage(props: {
           manage={websiteTrackingSettings && <WebsiteTrackingSetup workspaceId={workspaceId} settings={websiteTrackingSettings} />}
         />
 
-        <Card className="flex flex-col" aria-label="Checkout provider">
-          <div className="flex items-start justify-between gap-4 px-5 pb-4 pt-5">
-            <div className="min-w-0">
-              <h2 className="text-sm font-semibold text-foreground">Checkout provider</h2>
-              <p className="mt-0.5 text-[13px] text-muted-foreground">
+        <Card className="overflow-hidden border-l-[3px] border-l-border-strong" aria-label="Checkout provider">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-3 border-b border-border bg-accent-soft/40 px-5 py-4">
+            <span aria-hidden className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-ink text-ink-foreground shadow-panel">
+              <OrderIcon width={18} height={18} />
+            </span>
+            <div className="min-w-0 flex-1 basis-56">
+              <h2 className="text-[15px] font-semibold text-foreground">Checkout provider</h2>
+              <p className="mt-0.5 text-[13px] leading-5 text-muted-foreground">
                 Abandoned-checkout signals from a third-party checkout such as FlexyPe, if your store uses one.
               </p>
             </div>
-            <StatusBadge tone="neutral" className="shrink-0">
-              Coming soon
-            </StatusBadge>
+            {flexypeAvailable ? (
+              <StatusBadge tone={flexype ? statusTone[flexype.status] : 'neutral'} dot className="w-fit capitalize">
+                {flexype?.status ?? 'disconnected'}
+              </StatusBadge>
+            ) : (
+              <StatusBadge tone="neutral" className="w-fit">
+                Coming soon
+              </StatusBadge>
+            )}
           </div>
-          <div className="flex-1 border-t border-border bg-subtle/40 px-5 py-4">
-            <p className="text-[13px] text-muted-foreground">Optional — not needed to use BRAYN with your store. Setup will appear here when available.</p>
+          <div className="px-5 py-5">
+            {!flexypeAvailable ? (
+              <p className="text-[13px] text-muted-foreground">Optional — not needed to use BRAYN with your store. Setup will appear here when available.</p>
+            ) : !canManage ? (
+              <p className="text-[13px] text-muted-foreground">{flexypeLive ? 'Connected. Ask an owner or admin to manage this integration.' : 'Not connected.'}</p>
+            ) : flexypeSettings ? (
+              <FlexyPeSetup workspaceId={workspaceId} settings={flexypeSettings} />
+            ) : (
+              <FlexyPeConnect workspaceId={workspaceId} />
+            )}
           </div>
         </Card>
-      </div>
+      </SectionGroup>
       </PageBody>
     </main>
   );

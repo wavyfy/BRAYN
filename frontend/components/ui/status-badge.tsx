@@ -21,7 +21,7 @@ const dotClasses: Record<BadgeTone, string> = {
 };
 
 /** Shared badge shape — every status/priority/role badge in the app builds on this. */
-export const badgeShapeClassName = 'inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-1.5 py-0.5 text-[11.5px] font-medium leading-4 ring-1 ring-inset';
+export const badgeShapeClassName = 'inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-1.5 py-0.5 text-xs font-medium leading-4 ring-1 ring-inset';
 
 export function StatusBadge({ tone, dot, className, children }: { tone: BadgeTone; dot?: boolean; className?: string; children: React.ReactNode }) {
   return (

@@ -39,7 +39,7 @@ export function HealthMeter({ score, className }: { score: number | null; classN
       <div className={cn('flex items-center gap-3.5', className)}>
         <svg width={SIZE} height={SIZE} className="shrink-0" role="img" aria-label="Health score withheld">
           <circle cx={SIZE / 2} cy={SIZE / 2} r={RADIUS} strokeWidth={STROKE} fill="none" strokeDasharray="3 5" className="stroke-muted-foreground/30" />
-          <text x={SIZE / 2} y={SIZE / 2} textAnchor="middle" dominantBaseline="central" fill="currentColor" className="text-lg font-medium text-muted-foreground/60">
+          <text x={SIZE / 2} y={SIZE / 2} textAnchor="middle" dominantBaseline="central" fill="currentColor" className="text-lg font-medium text-muted-foreground">
             –
           </text>
         </svg>

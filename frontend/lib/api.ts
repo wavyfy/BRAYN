@@ -32,7 +32,7 @@ async function toApiError(res: Response): Promise<ApiError> {
     ?.error;
   const message = Array.isArray(errorBody?.message)
     ? errorBody.message.join(' ')
-    : (errorBody?.message ?? `Request failed with status ${res.status}.`);
+    : (errorBody?.message ?? 'BRAYN could not complete the request. Please try again.');
 
   return new ApiError(res.status, errorBody?.code ?? 'UNKNOWN_ERROR', message, errorBody?.requestId);
 }
@@ -55,7 +55,8 @@ export async function apiFetch(path: string, init?: RequestInit) {
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       // Only bodyless requests (e.g. POST .../import, DELETE .../:provider) skip this —
       // Fastify rejects a declared JSON content-type paired with a genuinely empty body.
-      ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+      // A FormData body (file upload) gets its multipart boundary header from fetch itself.
+      ...(typeof init?.body === 'string' ? { 'Content-Type': 'application/json' } : {}),
     },
     cache: 'no-store',
   });

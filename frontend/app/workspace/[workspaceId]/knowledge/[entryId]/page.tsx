@@ -51,27 +51,34 @@ export default async function KnowledgeEntryPage({ params }: { params: Promise<{
 
       <PageBody>
         <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_340px]">
-          <Card className="p-4">
-            <SectionHeader title={canManage ? 'Edit' : 'Content'} />
-            <div className="mt-4">
-              {canManage ? (
+          {canManage ? (
+            <Card className="p-5">
+              <SectionHeader title="Edit" />
+              <div className="mt-4">
                 <EditEntryForm workspaceId={workspaceId} entryId={entryId} currentTitle={entry.title} currentContent={entry.content} />
-              ) : (
-                <p className="max-w-[72ch] whitespace-pre-wrap text-[14px] leading-relaxed text-foreground">{entry.content}</p>
-              )}
-            </div>
-          </Card>
+              </div>
+            </Card>
+          ) : (
+            <article className="rounded-2xl border border-border bg-surface px-6 py-6 shadow-panel sm:px-8">
+              <SectionHeader title="Content" />
+              <p className="mt-4 max-w-[68ch] whitespace-pre-wrap text-[15px] leading-7 text-foreground">{entry.content}</p>
+            </article>
+          )}
 
           <section>
             <SectionHeader title="Version history" count={history.length} />
-            <ol className="mt-3 divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface shadow-panel">
-              {history.map((h) => (
-                <li key={h.version} className="px-4 py-2.5 text-[13px]">
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="font-medium tabular-nums text-foreground">v{h.version}</span>
-                    <span className="text-xs text-muted-foreground">{formatDateTime(h.changedAt)}</span>
+            <ol className="mt-4">
+              {history.map((h, index) => (
+                <li key={h.version} className="relative flex gap-3 pb-4 text-[13px] last:pb-0">
+                  {index < history.length - 1 && <span aria-hidden className="absolute bottom-0 left-[4px] top-3 w-px bg-border" />}
+                  <span aria-hidden className={`relative mt-1.5 h-[9px] w-[9px] shrink-0 rounded-full ring-4 ring-background ${index === 0 ? 'bg-accent' : 'bg-border-strong'}`} />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="font-medium tabular-nums text-foreground">v{h.version}</span>
+                      <span className="text-xs text-muted-foreground">{formatDateTime(h.changedAt)}</span>
+                    </div>
+                    <p className="mt-0.5 truncate text-muted-foreground">{h.title}</p>
                   </div>
-                  <p className="mt-0.5 truncate text-muted-foreground">{h.title}</p>
                 </li>
               ))}
             </ol>

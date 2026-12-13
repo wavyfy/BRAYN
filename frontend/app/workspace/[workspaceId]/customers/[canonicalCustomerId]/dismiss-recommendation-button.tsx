@@ -24,7 +24,7 @@ export function DismissRecommendationButton({
       <Button
         size="sm"
         variant="secondary"
-        disabled={pending}
+        loading={pending}
         onClick={async () => {
           setPending(true);
           setError(null);

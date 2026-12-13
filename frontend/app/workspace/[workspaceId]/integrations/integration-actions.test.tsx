@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { clickInDialog } from '@/components/ui/dialog-test-utils';
 
 const { refresh, startIntegrationImport, disconnectIntegration } = vi.hoisted(() => ({
   refresh: vi.fn(),
@@ -15,11 +16,10 @@ import { IntegrationActions } from './integration-actions';
 describe('IntegrationActions', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
   });
   afterEach(cleanup);
 
-  it('shows last synced date and lastSyncError', () => {
+  it('reports a failed sync in plain words, never the stored error text', () => {
     render(
       <IntegrationActions
         workspaceId="ws_1"
@@ -27,15 +27,19 @@ describe('IntegrationActions', () => {
         providerLabel="Shopify"
         status="error"
         lastSyncedAt="2026-01-01T00:00:00.000Z"
-        lastSyncError="Could not reach Shopify."
+        lastSyncError="TypeError: fetch failed"
         latestImport={null}
       />,
     );
 
-    expect(screen.getByText('Could not reach Shopify.')).toBeTruthy();
+    expect(screen.getByText(/The last sync with Shopify did not finish/)).toBeTruthy();
+    expect(screen.queryByText(/fetch failed/)).toBeNull();
+    expect(screen.getByText(/To recover: choose Start import/)).toBeTruthy();
+    expect(screen.getByText(/authorize BRAYN in Shopify again/)).toBeTruthy();
+    expect(screen.queryByText(/fresh credentials/)).toBeNull();
   });
 
-  it('renders import progress and error from the latest run', () => {
+  it('guides a partial import using only its status and counts', () => {
     render(
       <IntegrationActions
         workspaceId="ws_1"
@@ -55,9 +59,28 @@ describe('IntegrationActions', () => {
       />,
     );
 
-    expect(screen.getByText('Import partial')).toBeTruthy();
-    expect(screen.getByText('42 imported, 3 failed')).toBeTruthy();
-    expect(screen.getByText('Some records failed to normalize.')).toBeTruthy();
+    expect(screen.getByText('Import finished with problems')).toBeTruthy();
+    expect(screen.getByText(/^42 records imported, 3 failed\. .*does not report which records failed or why\./)).toBeTruthy();
+    expect(screen.queryByText('Some records failed to normalize.')).toBeNull();
+  });
+
+  it('guides a failed import without showing the raw error', () => {
+    render(
+      <IntegrationActions
+        workspaceId="ws_1"
+        provider="shopify"
+        providerLabel="Shopify"
+        status="connected"
+        lastSyncedAt={null}
+        lastSyncError={null}
+        latestImport={{ status: 'failed', recordsImported: 1, recordsFailed: 0, error: 'fetch failed', startedAt: '2026-01-01T00:00:00.000Z', completedAt: '2026-01-01T00:05:00.000Z' }}
+      />,
+    );
+
+    expect(screen.getByText('Import failed')).toBeTruthy();
+    expect(screen.getByText(/^1 record imported\. The import stopped before finishing/)).toBeTruthy();
+    expect(screen.queryByText(/fetch failed/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Start import' })).toBeTruthy();
   });
 
   it('starts an import and refreshes on click', async () => {
@@ -137,15 +160,15 @@ describe('IntegrationActions', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
-    await screen.findByRole('button', { name: 'Disconnect' });
+    expect(disconnectIntegration).not.toHaveBeenCalled();
+    await clickInDialog('Disconnect');
+    await waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
 
-    expect(window.confirm).toHaveBeenCalled();
     expect(disconnectIntegration).toHaveBeenCalledWith('ws_1', 'woocommerce');
     expect(refresh).toHaveBeenCalledTimes(1);
   });
 
-  it('does not disconnect when the user cancels the confirmation', () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(false);
+  it('does not disconnect when the user cancels the confirmation', async () => {
     render(
       <IntegrationActions
         workspaceId="ws_1"
@@ -159,7 +182,19 @@ describe('IntegrationActions', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
+    await clickInDialog('Cancel');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
     expect(disconnectIntegration).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['woocommerce', 'WooCommerce', /API keys are still valid/],
+    ['website_tracking', 'Website tracking', null],
+  ])('gives %s its own recovery wording, or none when disconnecting could break a live setup', (provider, label, expected) => {
+    render(<IntegrationActions workspaceId="ws_1" provider={provider} providerLabel={label} status="error" lastSyncedAt={null} lastSyncError="x" latestImport={null} />);
+    if (expected) expect(screen.getByText(expected)).toBeTruthy();
+    else expect(screen.queryByText(/To recover/)).toBeNull();
+    expect(screen.queryByText(/fresh credentials/)).toBeNull();
   });
 });

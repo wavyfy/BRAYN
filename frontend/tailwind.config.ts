@@ -5,7 +5,6 @@ function token(name: string) {
 }
 
 const config: Config = {
-  darkMode: 'class',
   content: ['./app/**/*.{ts,tsx}', './lib/**/*.{ts,tsx}', './components/**/*.{ts,tsx}'],
   theme: {
     extend: {
@@ -19,23 +18,32 @@ const config: Config = {
         'muted-foreground': token('muted-foreground'),
         border: token('border'),
         'border-strong': token('border-strong'),
+        control: token('control'),
         primary: token('primary'),
         'primary-foreground': token('primary-foreground'),
         accent: token('accent'),
         'accent-foreground': token('accent-foreground'),
+        'accent-soft': token('accent-soft'),
         success: token('success'),
         warning: token('warning'),
         danger: token('danger'),
         info: token('info'),
         focus: token('focus'),
+        scrim: token('scrim'),
+        ink: token('ink'),
+        'ink-foreground': token('ink-foreground'),
+        'ink-muted': token('ink-muted'),
       },
-      /* Two elevation levels, warm-tinted to match the ink: panels sit just above the canvas; the canvas and popovers float. */
+      /* Two elevation levels: panels sit just above the canvas; the canvas and popovers float. Per theme, in globals.css. */
+      /* Vercel scale: 6px controls, 12px panels. */
+      borderRadius: { md: '6px', lg: '6px', xl: '12px', '2xl': '12px' },
       boxShadow: {
-        panel: '0 1px 2px 0 rgb(28 25 23 / 0.04)',
-        raised: '0 1px 2px 0 rgb(28 25 23 / 0.04), 0 4px 12px -4px rgb(28 25 23 / 0.06)',
+        panel: 'var(--shadow-panel)',
+        raised: 'var(--shadow-raised)',
       },
       fontFamily: {
         sans: ['var(--font-inter)', 'ui-sans-serif', 'system-ui', 'sans-serif'],
+        display: ['var(--font-inter)', 'ui-sans-serif', 'system-ui', 'sans-serif'],
       },
     },
   },

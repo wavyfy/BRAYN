@@ -107,7 +107,7 @@ function SignalRow({ name, signal }: { name: string; signal: HealthSignal }) {
     return (
       <li className="flex items-center justify-between gap-3 py-1.5 text-[13px]">
         <span className="text-muted-foreground">{label}</span>
-        <span className="text-xs text-muted-foreground/80">Not available yet</span>
+        <span className="text-xs text-muted-foreground">Not available yet</span>
       </li>
     );
   }
@@ -209,7 +209,7 @@ export function RiskEngagement({ health, history = [] }: { health: CustomerHealt
 
       <ScoreHistory history={history} />
 
-      <p className="mt-3 text-xs text-muted-foreground/80" title={formatDateTime(health.lastCalculatedAt)}>
+      <p className="mt-3 text-xs text-muted-foreground" title={formatDateTime(health.lastCalculatedAt)}>
         Calculated {formatRelative(health.lastCalculatedAt)}
       </p>
     </div>

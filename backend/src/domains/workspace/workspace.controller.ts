@@ -39,7 +39,7 @@ export class WorkspaceController {
 
     const workspace = await this.workspaceService.create(body.name);
     const user = await this.userService.findOrCreateByClerkId(clerkUserId);
-    await this.membershipService.addMember(workspace.id, user.id, 'owner');
+    await this.membershipService.addInitialOwner(workspace.id, user.id);
 
     return workspace;
   }

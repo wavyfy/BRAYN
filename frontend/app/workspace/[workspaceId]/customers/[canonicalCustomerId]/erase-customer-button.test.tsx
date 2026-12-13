@@ -55,11 +55,11 @@ describe('EraseCustomerButton', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Erase customer' }));
     expect((confirmInput() as HTMLInputElement).value).toBe('');
-    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Erase customer' }));
-    fireEvent.click(screen.getByRole('dialog').parentElement!);
+    fireEvent.click(screen.getByRole('dialog'));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(eraseCustomer).not.toHaveBeenCalled();
   });

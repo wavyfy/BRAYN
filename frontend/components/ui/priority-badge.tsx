@@ -13,7 +13,7 @@ const priorityTone: Record<Priority, BadgeTone> = {
 
 export function PriorityBadge({ priority, className }: { priority: Priority; className?: string }) {
   return (
-    <StatusBadge tone={priorityTone[priority]} className={cn('capitalize', className)}>
+    <StatusBadge tone={priorityTone[priority]} dot className={cn('capitalize', className)}>
       {priority}
     </StatusBadge>
   );

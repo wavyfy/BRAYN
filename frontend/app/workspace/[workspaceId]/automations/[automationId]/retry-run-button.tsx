@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { retryAutomationRun } from '@/app/actions';
 import { Button } from '@/components/ui/button';
+import { RefreshIcon } from '@/components/ui/icons';
 import { ErrorText } from '@/components/ui/alert';
 
 /** Manual retry of one failed run (doc16 decision, Nov 2, 2026); the new run appears in the history after refresh. */
@@ -17,7 +18,7 @@ export function RetryRunButton({ workspaceId, automationId, runId }: { workspace
       <Button
         size="sm"
         variant="secondary"
-        disabled={pending}
+        loading={pending}
         onClick={async () => {
           setPending(true);
           setError(null);
@@ -33,6 +34,7 @@ export function RetryRunButton({ workspaceId, automationId, runId }: { workspace
           }
         }}
       >
+        {!pending && <RefreshIcon />}
         {pending ? 'Retrying…' : 'Retry'}
       </Button>
       {error && <ErrorText>{error}</ErrorText>}

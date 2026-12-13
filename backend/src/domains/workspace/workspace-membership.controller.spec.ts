@@ -28,7 +28,7 @@ describe('WorkspaceMembershipController (e2e)', () => {
     findOrCreateByClerkId: vi.fn(async (clerkUserId: string) => ({ id: 'user_1', clerkUserId })),
   };
   const membershipService = {
-    addMember: vi.fn(async (workspaceId: string, userId: string, role: string) => ({
+    addMember: vi.fn(async (workspaceId: string, _actorUserId: string, userId: string, role: string) => ({
       id: 'mem_new',
       workspaceId,
       userId,
@@ -37,7 +37,7 @@ describe('WorkspaceMembershipController (e2e)', () => {
     listByWorkspace: vi.fn(async (workspaceId: string) => [
       { id: 'mem_1', workspaceId, userId: 'user_1', role: 'owner' },
     ]),
-    updateRole: vi.fn(async (workspaceId: string, userId: string, role: string) => ({
+    updateRole: vi.fn(async (workspaceId: string, _actorUserId: string, userId: string, role: string) => ({
       id: 'mem_2',
       workspaceId,
       userId,
@@ -225,7 +225,7 @@ describe('WorkspaceMembershipController (e2e)', () => {
 
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ id: 'mem_2', workspaceId: 'ws_1', userId: 'user_2', role: 'admin' });
-    expect(membershipService.updateRole).toHaveBeenCalledWith('ws_1', 'user_2', 'admin');
+    expect(membershipService.updateRole).toHaveBeenCalledWith('ws_1', 'user_1', 'user_2', 'admin');
   });
 
   it('rejects an invalid role on update-role with the canonical validation error', async () => {
@@ -266,7 +266,7 @@ describe('WorkspaceMembershipController (e2e)', () => {
     });
 
     expect(res.statusCode).toBe(204);
-    expect(membershipService.removeMember).toHaveBeenCalledWith('ws_1', 'user_2');
+    expect(membershipService.removeMember).toHaveBeenCalledWith('ws_1', 'user_1', 'user_2');
   });
 
   it('rejects ownership transfer from an admin (owner-only action)', async () => {

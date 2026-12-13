@@ -3,37 +3,119 @@
 @tailwind utilities;
 
 /*
- * BRAYN design tokens — "ink on warm paper". Values are RGB triplets so
- * Tailwind's `rgb(var(--x) / <alpha-value>)` can apply opacity modifiers
- * (e.g. `bg-success/10`).
+ * BRAYN design tokens — "Vercel-style monochrome: ink on near-white, black canvas in dark, one green for links and focus", light and dark. Colour values are RGB triplets so
+ * Tailwind's `rgb(var(--x) / <alpha-value>)` can apply opacity modifiers (e.g. `bg-success/10`).
+ * Components use tokens only, never raw colours. Contrast is checked by lib/design-tokens.spec.ts.
  *
- * - background: the warm-grey app canvas the sidebar sits on
- * - canvas: the page body inside the workspace frame — one step off white so panels lift
+ * - background: the app canvas the sidebar sits on
+ * - canvas: the page body inside the workspace frame — one step off the surface so panels lift
  * - surface: page headers and raised panels
  * - subtle: recessed fills (inset rows, input wells, table headers)
- * - accent: BRAYN brand teal — brand mark, active nav, focus, AI analysis
+ * - border: decorative hairline; control: the edge of inputs and checkboxes (3:1)
+ * - ink: the one signature surface per screen (brand mark, briefing bands) with its own text colours
+ * - primary: the filled-button colour — deep teal on paper, light teal on dark; hover/active state tints come from it
+ * - accent: BRAYN brand green — brand mark, active nav, focus, AI analysis
  *   rule only. Status/priority/risk use the semantic colors, never accent.
+ *
+ * Theme: <html data-theme="light|dark|system">, set by the server from a cookie. With `system`, or no
+ * attribute (global-error.tsx), the media query below follows the operating system, so no script runs
+ * before paint and server and client markup always match. The two dark blocks must stay identical.
  */
 @layer base {
   :root {
-    --background: 241 240 237;
+    color-scheme: light;
+    --background: 235 240 237;
     --surface: 255 255 255;
-    --canvas: 248 247 245;
+    --canvas: 241 245 242;
     --surface-elevated: 255 255 255;
-    --subtle: 246 245 242;
-    --foreground: 28 25 23;
-    --muted-foreground: 104 99 93;
-    --border: 232 229 224;
-    --border-strong: 214 210 204;
-    --primary: 28 25 23;
+    --subtle: 234 240 236;
+    --foreground: 23 23 23;
+    --muted-foreground: 100 100 100;
+    --border: 217 226 220;
+    --border-strong: 192 206 197;
+    --control: 133 133 133;
+    --primary: 18 76 54;
     --primary-foreground: 255 255 255;
-    --accent: 15 118 110;
+    --accent: 4 108 76;
     --accent-foreground: 255 255 255;
-    --success: 4 120 87;
-    --warning: 180 83 9;
-    --danger: 196 55 55;
-    --info: 3 105 161;
-    --focus: 15 118 110;
+    --accent-soft: 226 238 231;
+    --ink: 15 40 30;
+    --ink-foreground: 245 250 247;
+    --ink-muted: 182 204 192;
+    --success: 3 110 80;
+    --warning: 160 72 6;
+    --danger: 197 0 0;
+    --info: 14 105 110;
+    --focus: 5 130 90;
+    --scrim: 6 20 14;
+    --shadow-panel: 0 0 0 1px rgb(0 0 0 / 0.03);
+    --shadow-raised: 0 0 0 1px rgb(0 0 0 / 0.04), 0 2px 8px -2px rgb(0 0 0 / 0.08);
+  }
+
+  :root[data-theme='dark'] {
+    color-scheme: dark;
+    --background: 0 0 0;
+    --surface: 23 29 26;
+    --canvas: 8 12 10;
+    --surface-elevated: 32 40 35;
+    --subtle: 35 44 39;
+    --foreground: 237 237 237;
+    --muted-foreground: 164 177 169;
+    --border: 50 63 56;
+    --border-strong: 76 95 85;
+    --control: 100 117 108;
+    --primary: 237 237 237;
+    --primary-foreground: 10 10 10;
+    --accent: 76 208 148;
+    --accent-foreground: 0 32 20;
+    --accent-soft: 39 53 46;
+    --ink: 232 239 234;
+    --ink-foreground: 15 28 21;
+    --ink-muted: 68 82 74;
+    --success: 74 202 138;
+    --warning: 240 170 72;
+    --danger: 248 124 124;
+    --info: 88 200 200;
+    --focus: 76 208 148;
+    --scrim: 0 0 0;
+    --shadow-panel: 0 1px 2px 0 rgb(0 0 0 / 0.4);
+    --shadow-raised: 0 1px 2px 0 rgb(0 0 0 / 0.4), 0 8px 20px -6px rgb(0 0 0 / 0.55);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme='light']) {
+      color-scheme: dark;
+      --background: 0 0 0;
+      --surface: 23 29 26;
+      --canvas: 8 12 10;
+      --surface-elevated: 32 40 35;
+      --subtle: 35 44 39;
+      --foreground: 237 237 237;
+      --muted-foreground: 164 177 169;
+      --border: 50 63 56;
+      --border-strong: 76 95 85;
+      --control: 100 117 108;
+      --primary: 237 237 237;
+      --primary-foreground: 10 10 10;
+      --accent: 76 208 148;
+      --accent-foreground: 0 32 20;
+      --accent-soft: 39 53 46;
+      --ink: 232 239 234;
+      --ink-foreground: 15 28 21;
+      --ink-muted: 68 82 74;
+      --success: 74 202 138;
+      --warning: 240 170 72;
+      --danger: 248 124 124;
+      --info: 88 200 200;
+      --focus: 76 208 148;
+      --scrim: 0 0 0;
+      --shadow-panel: 0 1px 2px 0 rgb(0 0 0 / 0.4);
+      --shadow-raised: 0 1px 2px 0 rgb(0 0 0 / 0.4), 0 8px 20px -6px rgb(0 0 0 / 0.55);
+    }
+  }
+
+  html {
+    line-height: 1.45;
   }
 
   body {
@@ -47,12 +129,26 @@
     font-variant-numeric: tabular-nums;
   }
 
+  /* Restrained entrance motion for overlays. Reduced motion collapses every duration to ~0 (rule below). */
+  @keyframes brayn-fade { from { opacity: 0; } }
+  @keyframes brayn-pop { from { opacity: 0; transform: translateY(4px) scale(0.985); } }
+  @keyframes brayn-slide-in { from { opacity: 0; transform: translateX(-12px); } }
+  dialog[open] { animation: brayn-pop 160ms ease-out; }
+  dialog[open]::backdrop { animation: brayn-fade 160ms ease-out; }
+  dialog[open].brayn-drawer { animation: brayn-slide-in 200ms ease-out; }
+  details[open] > summary ~ * { animation: brayn-pop 120ms ease-out; }
+
   @media (prefers-reduced-motion: reduce) {
     *,
     *::before,
     *::after {
       animation-duration: 0.01ms !important;
       transition-duration: 0.01ms !important;
+    }
+    /* Looping indicators stop instead of flickering at ~0ms. */
+    .animate-pulse,
+    .animate-spin {
+      animation: none !important;
     }
   }
 }

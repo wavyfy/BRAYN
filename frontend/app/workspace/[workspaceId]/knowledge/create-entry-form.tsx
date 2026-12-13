@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createKnowledgeEntry } from '@/app/actions';
 import { Button } from '@/components/ui/button';
+import { PlusIcon } from '@/components/ui/icons';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select } from '@/components/ui/select';
@@ -54,7 +55,8 @@ export function CreateEntryForm({ workspaceId }: { workspaceId: string }) {
         <Label htmlFor="entry-content">Content</Label>
         <Textarea id="entry-content" rows={4} value={content} onChange={(e) => setContent(e.target.value)} required />
       </div>
-      <Button type="submit" disabled={pending}>
+      <Button type="submit" loading={pending}>
+        {!pending && <PlusIcon />}
         {pending ? 'Adding…' : 'Add entry'}
       </Button>
       {error && <ErrorText>{error}</ErrorText>}

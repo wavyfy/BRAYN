@@ -1,6 +1,6 @@
 /** @vitest-environment jsdom */
 import { describe, expect, it, vi, afterEach, beforeEach } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 
 const { apiFetch } = vi.hoisted(() => ({ apiFetch: vi.fn() }));
 vi.mock('@/lib/api', async () => {
@@ -8,6 +8,10 @@ vi.mock('@/lib/api', async () => {
   return { ...actual, apiFetch };
 });
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
+// BYOK status is read outside the positional apiFetch queue; default to a working workspace key.
+const { loadAiProviderStatus } = vi.hoisted(() => ({ loadAiProviderStatus: vi.fn() }));
+vi.mock('@/lib/ai-provider-status', () => ({ loadAiProviderStatus }));
+const ACTIVE_AI = { configured: true, provider: 'openai', model: 'gpt-test', status: 'active', lastErrorCode: null, lastErrorAt: null, validatedAt: null, updatedAt: null, supportedModels: ['gpt-test'] };
 
 import { ApiError } from '@/lib/api';
 import CustomerDetailPage from './page';
@@ -15,6 +19,7 @@ import CustomerDetailPage from './page';
 // The memory, preferences and summary sections are fetched after the positional mocks each test queues; default them to empty.
 beforeEach(() => {
   apiFetch.mockResolvedValue([]);
+  loadAiProviderStatus.mockResolvedValue(ACTIVE_AI);
 });
 
 type TestCustomer = {
@@ -286,7 +291,9 @@ describe('CustomerDetailPage — Revenue opportunities & risk (Phase 6)', () => 
     const titles = screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent);
     expect(titles).toEqual(['VIP recognition', 'Upsell']);
     expect(screen.getByText('2 open')).toBeTruthy();
-    expect(screen.getAllByText('Recognize this customer with a VIP perk.')).toHaveLength(1);
+    // Once in the opportunities list; the Next best action card repeats the top one on purpose.
+    expect(within(document.getElementById('opportunities')!).getAllByText('Recognize this customer with a VIP perk.')).toHaveLength(1);
+    expect(screen.getByText('Next best action')).toBeTruthy();
     expect(screen.getByText('Recommended next step')).toBeTruthy();
     expect(screen.getAllByRole('button', { name: 'Dismiss' })).toHaveLength(1);
   });
@@ -294,7 +301,7 @@ describe('CustomerDetailPage — Revenue opportunities & risk (Phase 6)', () => 
   it('shows estimated revenue only when the backend returns one', async () => {
     await renderWith({ opportunities: [opportunity({ id: 'opp_1', estimatedRevenue: null })] });
 
-    expect(screen.queryByText('Est. revenue')).toBeNull();
+    expect(screen.queryByText('Est. revenue, no currency')).toBeNull();
     expect(screen.getByText('80% confidence')).toBeTruthy();
   });
 
@@ -302,7 +309,7 @@ describe('CustomerDetailPage — Revenue opportunities & risk (Phase 6)', () => 
     await renderWith({ opportunities: [opportunity({})] });
 
     expect(screen.getByText('Suggested action')).toBeTruthy();
-    expect(screen.getByText('28.00')).toBeTruthy();
+    expect(screen.getByText('₹28.00')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Generate recommendations' })).toBeTruthy();
   });
 
@@ -391,7 +398,8 @@ describe('CustomerDetailPage — Customer memory (Slice 4.1)', () => {
     render(await page);
 
     expect(screen.getByText('Memory could not be loaded: Memory unavailable.')).toBeTruthy();
-    expect(screen.getByText('Activity')).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: 'Try again' }).length).toBeGreaterThan(0);
+    expect(screen.getByRole('heading', { name: 'Activity' })).toBeTruthy();
   });
 });
 
@@ -478,7 +486,7 @@ describe('CustomerDetailPage — Customer summary (Slice 4.5)', () => {
   it('keeps the rest of the page and shows an inline error when the summary fails to load', async () => {
     render(await queueSummary(renderPage(baseCustomer), new ApiError(500, 'INTERNAL', 'Summary unavailable.')));
     expect(screen.getByText('Summary could not be loaded: Summary unavailable.')).toBeTruthy();
-    expect(screen.getByText('Activity')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Activity' })).toBeTruthy();
   });
 });
 
@@ -520,5 +528,62 @@ describe('CustomerDetailPage — owner-only erase action (Stage 10)', () => {
     render(await renderPage(baseCustomer));
     expect(screen.queryByRole('button', { name: 'Erase customer' })).toBeNull();
     expect(screen.getByRole('heading', { level: 1, name: 'Jane Doe' })).toBeTruthy();
+  });
+});
+
+describe('CustomerDetailPage — layout', () => {
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it('floats Ask BRAYN behind its own button and keeps the long Activity list in the side rail', async () => {
+    render(await renderPage(baseCustomer));
+    const ask = document.getElementById('ask-brayn')!;
+    const side = screen.getByRole('complementary', { name: 'Customer context' });
+    expect(ask).toBeTruthy();
+    expect(side.contains(ask)).toBe(false);
+    expect(screen.getByRole('button', { name: 'Open Ask BRAYN' }).getAttribute('popovertarget')).toBe('ask-brayn');
+    expect(side.contains(document.getElementById('activity'))).toBe(true);
+    expect(side.contains(document.getElementById('opportunities'))).toBe(false);
+    // The section index links to each block.
+    expect(screen.getByRole('navigation', { name: 'On this page' }).querySelectorAll('a').length).toBe(5);
+  });
+});
+
+describe('CustomerDetailPage — BYOK AI gating', () => {
+  beforeEach(() => {
+    process.env.BRAYN_BYOK_UI = 'true';
+  });
+  afterEach(() => {
+    delete process.env.BRAYN_BYOK_UI;
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  it('with the BYOK interface off, behaves as before BYOK: Ask BRAYN is offered and the key status is never read', async () => {
+    delete process.env.BRAYN_BYOK_UI;
+    loadAiProviderStatus.mockResolvedValue(null);
+    render(await renderPage(baseCustomer));
+
+    expect(loadAiProviderStatus).not.toHaveBeenCalled();
+    expect(screen.queryByText('AI status could not be loaded')).toBeNull();
+    const askSection = screen.getByRole('heading', { name: 'Ask BRAYN' }).closest('section')!;
+    expect(within(askSection).getByRole('textbox')).toBeTruthy();
+  });
+
+  it.each([
+    ['no key', { ...ACTIVE_AI, configured: false, model: null, status: 'not_configured' }, 'AI is not set up for this workspace'],
+    ['a rejected key', { ...ACTIVE_AI, status: 'invalid', lastErrorCode: 'invalid_key' }, 'AI key needs attention'],
+    ['an unreadable status', null, 'AI status could not be loaded'],
+  ])('replaces Ask BRAYN and hides summary refresh with %s', async (_label, status, title) => {
+    loadAiProviderStatus.mockResolvedValue(status);
+    render(await renderPage(baseCustomer));
+
+    expect(loadAiProviderStatus).toHaveBeenCalledWith('ws_1');
+    const askSection = screen.getByRole('heading', { name: 'Ask BRAYN' }).closest('section')!;
+    expect(within(askSection).getByText(title)).toBeTruthy();
+    expect(within(askSection).queryByRole('textbox')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^(Refresh|Generate)/ })).toBeNull();
   });
 });

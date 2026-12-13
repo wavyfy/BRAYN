@@ -34,12 +34,7 @@ describe('WorkspaceController (e2e)', () => {
     findOrCreateByClerkId: vi.fn(async (clerkUserId: string) => ({ id: 'user_1', clerkUserId })),
   };
   const membershipService = {
-    addMember: vi.fn(async (workspaceId: string, userId: string, role: string) => ({
-      id: 'mem_1',
-      workspaceId,
-      userId,
-      role,
-    })),
+    addInitialOwner: vi.fn(async (workspaceId: string, userId: string) => ({ id: 'mem_0', workspaceId, userId, role: 'owner' })),
     // 'user_1' (the only caller identity these tests mint) is a member of
     // any workspace by default — the dedicated non-member test overrides
     // this with mockResolvedValueOnce(null) for its one call.
@@ -102,7 +97,7 @@ describe('WorkspaceController (e2e)', () => {
     expect(res.statusCode).toBe(201);
     expect(res.json()).toEqual({ id: 'ws_1', name: 'Acme' });
     expect(userService.findOrCreateByClerkId).toHaveBeenCalledWith('clerk_1');
-    expect(membershipService.addMember).toHaveBeenCalledWith('ws_1', 'user_1', 'owner');
+    expect(membershipService.addInitialOwner).toHaveBeenCalledWith('ws_1', 'user_1');
   });
 
   it('rejects an empty name with the canonical validation error', async () => {

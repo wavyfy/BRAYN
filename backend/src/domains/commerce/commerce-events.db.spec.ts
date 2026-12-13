@@ -468,6 +468,48 @@ describe('Commerce domain events (real DB)', { timeout: 60_000 }, () => {
     expect(rows).toHaveLength(1);
   });
 
+  /** Processes `webhookEventId` with the app clock frozen on `at` — the collision that used to make an update look like an insert. */
+  async function processAt(webhookEventId: string, at: Date) {
+    vi.useFakeTimers({ toFake: ['Date'], now: at });
+    try {
+      await processor.processEvent(webhookEventId);
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  it('F: a re-sent refund processed in the same millisecond the row was created emits no second refund.processed', async () => {
+    await deliverRefund(5901, 101);
+    const where = and(eq(commerceRefunds.workspaceId, workspaceId), eq(commerceRefunds.externalId, '5901'));
+    const [row] = await db.client.select().from(commerceRefunds).where(where);
+    const body = refundBody(5901, 101);
+    await processAt(await ingestWithoutWake(body, signed('refunds/create', body)), row.createdAt);
+
+    const [after] = await db.client.select().from(commerceRefunds).where(where);
+    expect(after.updatedAt.getTime()).toBe(row.createdAt.getTime()); // the collision really happened
+    expect(ofType('refund.processed')).toHaveLength(1);
+  });
+
+  it('G: a re-sent order processed in the same millisecond the row was created emits no second order.created', async () => {
+    await deliver('orders/create', { id: 9101, updatedAt: '2026-03-01T10:00:00Z' });
+    const row = await storedOrder(9101);
+    const body = orderBody({ id: 9101, updatedAt: '2026-03-01T10:00:00Z' });
+    await processAt(await ingestWithoutWake(body, signed('orders/create', body)), row.createdAt);
+
+    expect((await storedOrder(9101)).updatedAt.getTime()).toBe(row.createdAt.getTime());
+    expect(ofType('order.created')).toHaveLength(1);
+  });
+
+  it('H: two concurrent first deliveries of a new order emit exactly one order.created', async () => {
+    const body = orderBody({ id: 9102, updatedAt: '2026-03-01T10:00:00Z' });
+    const first = await ingestWithoutWake(body, signed('orders/create', body));
+    const second = await ingestWithoutWake(body, signed('orders/create', body));
+
+    await Promise.all([processor.processEvent(first), processor.processEvent(second)]);
+
+    expect(ofType('order.created')).toHaveLength(1);
+  });
+
   it('retries (never drops) a refund whose order is not stored yet, then emits once the order exists', async () => {
     const webhookEventId = await deliverRefund(5201, 102);
 
