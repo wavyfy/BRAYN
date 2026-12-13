@@ -244,8 +244,10 @@ export class ShopifyComplianceService {
       } else if (topic === 'customers/redact') {
         outcome = await this.redactCustomer(holders, body, shopDomain);
       } else if (topic === 'shop/redact') {
+        // One lock-wait budget for the whole delivery: Shopify gives it 5 seconds, however many stores hold the data.
+        const budget = new LockBudget(this.integrationService.erasureLockBudgetMs);
         for (const holder of holders) {
-          await this.integrationService.eraseIntegrationForShopRedact(holder.id);
+          await this.integrationService.eraseIntegrationForShopRedact(holder.id, budget);
         }
         this.logger.event('log', 'Shopify shop/redact processed', 'ShopifyComplianceService', { shopDomain, matchedIntegrations: holders.length });
         outcome = 'erased';
@@ -433,10 +435,10 @@ export class ShopifyComplianceService {
       // Per workspace: the block list is workspace-keyed, so another workspace's data is never touched or blocked.
       const tombstones: RedactionTombstones = {
         lock: (tx) => lockWithin(tx, lockBudget, 'customer-erasure', () => this.erasedIdentifiers.lockExclusive(tx, holder.workspaceId)),
-        record: async (tx, extraEmails) => {
+        record: async (tx, extraEmails, extraOrderIds = []) => {
           await this.erasedIdentifiers.record(tx, holder.workspaceId, [
             ...(externalId === undefined ? [] : [sourceIdentifier('shopify', externalId)]),
-            ...orderIds.map((id) => orderIdentifier('shopify', id)),
+            ...[...new Set([...orderIds, ...extraOrderIds])].map((id) => orderIdentifier('shopify', id)),
             ...(requestEmail ? [requestEmail] : []),
             ...extraEmails.flatMap((email) => emailIdentifier(email) ?? []),
           ]);

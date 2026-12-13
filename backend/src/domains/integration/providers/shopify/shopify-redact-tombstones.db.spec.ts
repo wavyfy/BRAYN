@@ -155,6 +155,17 @@ describe('Shopify redact tombstones + uninstall cleanup (real DB)', { timeout: 1
     expect(await orderRows(shopA.workspaceId, '5001')).toHaveLength(0);
   });
 
+  it('an order deleted with the customer but missing from orders_to_redact cannot be recreated', async () => {
+    await customers.upsertMany(shopA.workspaceId, shopA.integrationId, 'shopify', [customer('1011', 'unlisted@example.com')]);
+    await orders.upsertMany(shopA.workspaceId, shopA.integrationId, 'shopify', [order('5011', '1011')]);
+
+    await redact(shopA, { customer: { id: 1011 } });
+    expect(await orderRows(shopA.workspaceId, '5011')).toHaveLength(0);
+
+    await orders.upsertMany(shopA.workspaceId, shopA.integrationId, 'shopify', [order('5011', '1011')]);
+    expect(await orderRows(shopA.workspaceId, '5011')).toHaveLength(0);
+  });
+
   it('cross-workspace isolation: the same customer id / email in another workspace is untouched and not blocked', async () => {
     await customers.upsertMany(shopB.workspaceId, shopB.integrationId, 'shopify', [customer('1001', 'erase.me@example.com')]);
     await orders.upsertMany(shopB.workspaceId, shopB.integrationId, 'shopify', [order('5001', '1001')]);

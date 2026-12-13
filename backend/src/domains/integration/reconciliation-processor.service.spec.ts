@@ -95,7 +95,7 @@ describe('ReconciliationProcessorService', () => {
       discrepanciesFound: 1,
       discrepanciesRepaired: 1,
     });
-    expect(reconciliationRunService.completeReconciliationRun).toHaveBeenCalledWith('run_1');
+    expect(reconciliationRunService.completeReconciliationRun).toHaveBeenCalledWith('run_1', 0);
   });
 
   it('detects a changed record (newer sourceUpdatedAt than what BRAYN has) and repairs it', async () => {
@@ -245,7 +245,7 @@ describe('ReconciliationProcessorService', () => {
       discrepanciesFound: 1,
       discrepanciesRepaired: 0,
     });
-    expect(reconciliationRunService.completeReconciliationRun).toHaveBeenCalledWith('run_1');
+    expect(reconciliationRunService.completeReconciliationRun).toHaveBeenCalledWith('run_1', 1);
   });
 
   it('reconciles customers, then products, then orders in the same run, with cumulative progress', async () => {
@@ -305,7 +305,7 @@ describe('ReconciliationProcessorService', () => {
       discrepanciesFound: 3,
       discrepanciesRepaired: 3,
     });
-    expect(reconciliationRunService.completeReconciliationRun).toHaveBeenCalledWith('run_1');
+    expect(reconciliationRunService.completeReconciliationRun).toHaveBeenCalledWith('run_1', 0);
   });
 
   it('skips product and order reconciliation entirely when the adapter does not support them', async () => {
@@ -332,7 +332,7 @@ describe('ReconciliationProcessorService', () => {
 
     expect(productService.upsertMany).not.toHaveBeenCalled();
     expect(orderService.upsertMany).not.toHaveBeenCalled();
-    expect(reconciliationRunService.completeReconciliationRun).toHaveBeenCalledWith('run_1');
+    expect(reconciliationRunService.completeReconciliationRun).toHaveBeenCalledWith('run_1', 0);
   });
 
   it('reconciles collections, then collects, last of all — after orders', async () => {
@@ -381,7 +381,7 @@ describe('ReconciliationProcessorService', () => {
     expect(callOrder).toEqual(['customers', 'products', 'orders', 'collections', 'collects']);
     expect(collectionService.upsertMany).toHaveBeenCalledWith('ws_1', 'int_1', 'shopify', collectionPage.collections);
     expect(collectionService.upsertCollects).toHaveBeenCalledWith('ws_1', 'int_1', 'shopify', collectPage.collects);
-    expect(reconciliationRunService.completeReconciliationRun).toHaveBeenCalledWith('run_1');
+    expect(reconciliationRunService.completeReconciliationRun).toHaveBeenCalledWith('run_1', 0);
   });
 
   it('counts a collect page as checked/repaired without a discrepancy count — Collect has no sourceUpdatedAt to compare', async () => {

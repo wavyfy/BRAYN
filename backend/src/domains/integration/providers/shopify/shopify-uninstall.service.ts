@@ -4,6 +4,7 @@ import { DatabaseService } from '../../../../database/database.service';
 import { ProviderError, UnauthenticatedError, ValidationError } from '../../../../common/errors/app-error';
 import { StructuredLoggerService } from '../../../../common/logging/structured-logger.service';
 import { IntegrationService } from '../../integration.service';
+import { ShopifyPixelService } from './shopify-pixel.service';
 import {
   isJsonObject,
   SHOPIFY_APP_UNINSTALLED_TOPIC,
@@ -43,6 +44,7 @@ export class ShopifyUninstallService {
     private readonly database: DatabaseService,
     private readonly integrationService: IntegrationService,
     private readonly logger: StructuredLoggerService,
+    private readonly shopifyPixel: ShopifyPixelService,
   ) {}
 
   async handle(rawBody: string, headers: Record<string, string>): Promise<ShopifyUninstallResult> {
@@ -78,6 +80,10 @@ export class ShopifyUninstallService {
       // A row that is already disconnected is a retained former holder (or a redelivery): its data and its workspace's
       // other integrations are never touched. Only the live connection this installation owned is disconnected.
       if (integration.status === 'disconnected') continue;
+      // The pixel token dies with the installation that owns it, and only that: revoked BEFORE the disconnect so a
+      // failure leaves the row live and Shopify's retry repeats both steps (revocation is idempotent). The workspace's
+      // own website-tracking connection, snippet settings and imported events stay, as in the #65 uninstall contract.
+      await this.shopifyPixel.revokeForWorkspace(integration.workspaceId);
       if (await this.integrationService.disconnect(integration.workspaceId, 'shopify', shopId)) disconnected++;
     }
 
@@ -96,6 +102,7 @@ export class ShopifyUninstallService {
         connectionIds: [...matching, ...unmatched].map((row) => row.id),
       });
     }
+
     return { disconnected };
   }
 

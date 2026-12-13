@@ -2,6 +2,9 @@ import Link from 'next/link';
 import { apiFetch, ApiError } from '@/lib/api';
 import { ImportantPendingActions, type NotificationsPage } from './important-pending-actions';
 import { OnboardingChecklist } from './onboarding-checklist';
+import { AiSetupCard } from './ai-setup-card';
+import { loadAiProviderStatus } from '@/lib/ai-provider-status';
+import { byokUiEnabled } from '@/lib/byok-ui';
 import { NeedsAttention } from './needs-attention';
 import { BriefingBand } from './briefing-band';
 import { formatMoney, AMOUNT_UNIT_NOTE } from '@/lib/money';
@@ -11,11 +14,10 @@ import {
   SUPPORTED_COMMERCE_PLATFORMS,
   type OnboardingImportRun,
 } from '@/lib/onboarding';
-import { Card } from '@/components/ui/card';
 import { ApiErrorState } from '@/components/api-error-state';
 import { PageBody, PageHeader } from '@/components/ui/page-header';
 import { Metric, MetricStrip } from '@/components/ui/metric';
-import { SectionHeader } from '@/components/ui/section';
+import { Block, SectionHeader } from '@/components/ui/section';
 import { StatusDot, type BadgeTone } from '@/components/ui/status-badge';
 import { EmptyState } from '@/components/ui/empty-state';
 import { LinkButton } from '@/components/ui/link-button';
@@ -141,6 +143,8 @@ export default async function WorkspacePage(props: { params: Promise<{ workspace
       )
     : null;
   const onboarding = deriveOnboarding(dashboard.integrations, commerceImport);
+  // BYOK onboarding step; an unreadable status shows nothing here (the AI pages explain it themselves).
+  const aiStatus = byokUiEnabled() ? await loadAiProviderStatus(workspace.id) : null;
 
   return (
     <main>
@@ -157,30 +161,34 @@ export default async function WorkspacePage(props: { params: Promise<{ workspace
         }
       />
 
-      <PageBody className="space-y-6">
+      <PageBody className="space-y-8">
         {/* While setup is unfinished the guide leads; afterwards its optional next steps move to the rail. */}
         {!onboarding.complete && <OnboardingChecklist workspaceId={workspace.id} state={onboarding} canManage={canManage} />}
+        {aiStatus && <AiSetupCard workspaceId={workspace.id} status={aiStatus} canManage={canManage} />}
 
         <BriefingBand workspaceId={workspace.id} dashboard={dashboard} showCustomerLinks={showCustomerLinks} />
 
-        <div>
-          <MetricStrip className="sm:grid-cols-2 lg:grid-cols-4">
+        <section className="space-y-3">
+          <SectionHeader title="Store at a glance" className="border-l-4 border-accent pl-3" />
+          <MetricStrip>
             <Metric label="Customers" value={dashboard.customersCount} />
             <Metric label="Orders" value={dashboard.commerce.ordersCount} />
             <Metric label="Order value" value={formatMoney(dashboard.commerce.totalSpent)} />
             <Metric label="Active recommendations" value={dashboard.activeRecommendationsCount} />
           </MetricStrip>
           <p className="mt-2 text-xs text-muted-foreground">{AMOUNT_UNIT_NOTE}</p>
-        </div>
+        </section>
 
-        <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
-          <div className="min-w-0 space-y-5">
+        <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+          <div className="min-w-0 space-y-6">
             <NeedsAttention workspaceId={workspace.id} dashboard={dashboard} showCustomerLinks={showCustomerLinks} />
 
             <ImportantPendingActions workspaceId={workspace.id} notifications={notifications} showCustomerLinks={showCustomerLinks} />
 
-          <Card className="p-5">
-            <SectionHeader
+          </div>
+
+          <div className="min-w-0 space-y-6">
+          <Block
               title="Revenue opportunities by priority"
               count={
                 dashboard.openOpportunities.total > 0
@@ -198,20 +206,16 @@ export default async function WorkspacePage(props: { params: Promise<{ workspace
                   </Link>
                 )
               }
-            />
-            <div className="mt-5">
+            >
+            <div>
               <OpportunityBreakdown
                 workspaceId={workspace.id}
                 opportunities={dashboard.openOpportunities}
                 showCustomerLinks={showCustomerLinks}
               />
             </div>
-          </Card>
-          </div>
-
-          <div className="min-w-0 space-y-5 xl:sticky xl:top-4">
-          <Card className="p-5">
-            <SectionHeader
+          </Block>
+          <Block
               title="Connected sources"
               count={integrationStatusSummary(dashboard.integrations) || undefined}
               action={
@@ -222,11 +226,12 @@ export default async function WorkspacePage(props: { params: Promise<{ workspace
                   Manage
                 </Link>
               }
-            />
+              bodyClassName="px-5 py-2"
+            >
             {dashboard.integrations.length === 0 ? (
               <EmptyState message="No data sources connected yet." className="py-8" />
             ) : (
-              <ul className="mt-3 divide-y divide-border">
+              <ul className="divide-y divide-border">
                 {dashboard.integrations.map((integration) => (
                   <li
                     key={integration.provider}
@@ -263,7 +268,7 @@ export default async function WorkspacePage(props: { params: Promise<{ workspace
                 ))}
               </ul>
             )}
-          </Card>
+          </Block>
           {onboarding.complete && <OnboardingChecklist workspaceId={workspace.id} state={onboarding} canManage={canManage} />}
           </div>
         </div>

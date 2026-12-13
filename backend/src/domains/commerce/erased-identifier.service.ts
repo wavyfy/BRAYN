@@ -5,7 +5,7 @@ import { and, eq, inArray, ne, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import type { Env } from '../../config/env.schema';
 import { ServiceUnavailableError } from '../../common/errors/app-error';
-import { LockBudget, lockWithin, MERCHANT_ERASURE_LOCK_WAIT_MS, WRITER_LOCK_WAIT_MS } from '../../database/lock-wait';
+import { lockWithin, MERCHANT_ERASURE_LOCK_WAIT_MS, WRITER_LOCK_WAIT_MS } from '../../database/lock-wait';
 import {
   erasedCustomerIdentifiers,
   type ErasedIdentifierKind,
@@ -38,12 +38,8 @@ export function orderIdentifier(provider: string, externalId: string): ErasedIde
  * The per-workspace erasure lock, shared side — see ErasedIdentifierService. A plain function so services that
  * only need the lock (identity resolution, website ingest) don't take a new constructor dependency.
  */
-export async function lockErasureShared(
-  tx: NodePgDatabase,
-  workspaceId: string,
-  limit: number | LockBudget = WRITER_LOCK_WAIT_MS,
-): Promise<void> {
-  await lockWithin(tx, limit, 'customer-erasure', () =>
+export async function lockErasureShared(tx: NodePgDatabase, workspaceId: string, waitMs = WRITER_LOCK_WAIT_MS): Promise<void> {
+  await lockWithin(tx, waitMs, 'customer-erasure:shared', () =>
     tx.execute(sql`select pg_advisory_xact_lock_shared(hashtextextended(${`customer-erasure:${workspaceId}`}, 0))`),
   );
 }
@@ -73,17 +69,12 @@ const keyOf = (identifier: ErasedIdentifier) => `${identifier.kind}${SEP}${ident
 export class ErasedIdentifierService {
   constructor(private readonly config: ConfigService<Env, true>) {}
 
-  /** Bounded: a busy lock throws LockBusyError (503) with nothing written; callers retry. */
-  async lockShared(tx: NodePgDatabase, workspaceId: string, limit: number | LockBudget = WRITER_LOCK_WAIT_MS): Promise<void> {
-    await lockErasureShared(tx, workspaceId, limit);
+  async lockShared(tx: NodePgDatabase, workspaceId: string, waitMs?: number): Promise<void> {
+    await lockErasureShared(tx, workspaceId, waitMs);
   }
 
-  async lockExclusive(
-    tx: NodePgDatabase,
-    workspaceId: string,
-    limit: number | LockBudget = MERCHANT_ERASURE_LOCK_WAIT_MS,
-  ): Promise<void> {
-    await lockWithin(tx, limit, 'customer-erasure', () =>
+  async lockExclusive(tx: NodePgDatabase, workspaceId: string, waitMs = MERCHANT_ERASURE_LOCK_WAIT_MS): Promise<void> {
+    await lockWithin(tx, waitMs, 'customer-erasure:exclusive', () =>
       tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`customer-erasure:${workspaceId}`}, 0))`),
     );
   }

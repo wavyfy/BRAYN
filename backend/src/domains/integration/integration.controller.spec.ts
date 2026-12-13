@@ -9,6 +9,7 @@ import { IntegrationHealthService } from './integration-health.service';
 import { ImportRunService } from './import-run.service';
 import { WebhookIngestService } from './webhook-ingest.service';
 import { ReconciliationRunService } from './reconciliation-run.service';
+import { ShopifyPixelService } from './providers/shopify/shopify-pixel.service';
 import { UserService } from '../workspace/user.service';
 import { WorkspaceMembershipService } from '../workspace/workspace-membership.service';
 import { WorkspaceMembershipGuard } from '../workspace/workspace-membership.guard';
@@ -28,6 +29,8 @@ vi.mock('@clerk/backend', () => ({
 
 describe('IntegrationController (e2e)', () => {
   let app: NestFastifyApplication;
+
+  const shopifyPixel = { deactivate: vi.fn<(workspaceId: string) => Promise<unknown>>(async () => undefined) };
 
   const integrationService = {
     listByWorkspace: vi.fn(async (workspaceId: string) => [
@@ -105,6 +108,7 @@ describe('IntegrationController (e2e)', () => {
         { provide: ImportRunService, useValue: importRunService },
         { provide: WebhookIngestService, useValue: webhookIngestService },
         { provide: ReconciliationRunService, useValue: reconciliationRunService },
+        { provide: ShopifyPixelService, useValue: shopifyPixel },
         { provide: UserService, useValue: userService },
         { provide: WorkspaceMembershipService, useValue: membershipService },
         WorkspaceMembershipGuard,
@@ -128,6 +132,8 @@ describe('IntegrationController (e2e)', () => {
     integrationService.listByWorkspace.mockClear();
     integrationService.connect.mockClear();
     integrationService.disconnect.mockClear();
+    shopifyPixel.deactivate.mockReset();
+    shopifyPixel.deactivate.mockResolvedValue(undefined);
     integrationService.purgeCustomerData.mockClear();
     integrationService.connectCredentials.mockClear();
     integrationService.startInitialImport.mockClear();
@@ -260,6 +266,27 @@ describe('IntegrationController (e2e)', () => {
 
     expect(res.statusCode).toBe(204);
     expect(integrationService.disconnect).toHaveBeenCalledWith('ws_1', 'shopify');
+  });
+
+  it('manual Shopify disconnect revokes the pixel token BEFORE disconnecting; other providers do not touch the pixel', async () => {
+    const order: string[] = [];
+    shopifyPixel.deactivate.mockImplementation(async () => void order.push('revoke'));
+    integrationService.disconnect.mockImplementationOnce(async () => void order.push('disconnect'));
+    const shopify = await app.inject({ method: 'DELETE', url: '/workspaces/ws_1/integrations/shopify', headers: { authorization: 'Bearer valid-token' } });
+    expect(shopify.statusCode).toBe(204);
+    expect(order).toEqual(['revoke', 'disconnect']);
+    expect(shopifyPixel.deactivate).toHaveBeenCalledWith('ws_1');
+
+    shopifyPixel.deactivate.mockClear();
+    await app.inject({ method: 'DELETE', url: '/workspaces/ws_1/integrations/klaviyo', headers: { authorization: 'Bearer valid-token' } });
+    expect(shopifyPixel.deactivate).not.toHaveBeenCalled();
+  });
+
+  it('fails closed: if the pixel token cannot be revoked the disconnect does not proceed', async () => {
+    shopifyPixel.deactivate.mockRejectedValueOnce(new Error('db down'));
+    const res = await app.inject({ method: 'DELETE', url: '/workspaces/ws_1/integrations/shopify', headers: { authorization: 'Bearer valid-token' } });
+    expect(res.statusCode).toBe(500);
+    expect(integrationService.disconnect).not.toHaveBeenCalled();
   });
 
   it('rejects purging customer data from a member without owner/admin role', async () => {

@@ -190,6 +190,12 @@ const SHOPIFY_VERIFY_CONNECTION_QUERY = `{ shop { id } }`;
 /** The store's stable identity: read-only, the Shop of the token itself (no resource scope involved). */
 export const SHOPIFY_SHOP_IDENTITY_QUERY = `{ shop { id myshopifyDomain } }`;
 
+const WEB_PIXEL_PAYLOAD = 'userErrors { field message code } webPixel { id }';
+export const SHOPIFY_WEB_PIXEL_CREATE = `mutation($webPixel: WebPixelInput!) { webPixelCreate(webPixel: $webPixel) { ${WEB_PIXEL_PAYLOAD} } }`;
+export const SHOPIFY_WEB_PIXEL_UPDATE = `mutation($id: ID!, $webPixel: WebPixelInput!) { webPixelUpdate(id: $id, webPixel: $webPixel) { ${WEB_PIXEL_PAYLOAD} } }`;
+export const SHOPIFY_WEB_PIXEL_DELETE = `mutation($id: ID!) { webPixelDelete(id: $id) { userErrors { field message code } deletedWebPixelId } }`;
+export const SHOPIFY_WEB_PIXEL_CURRENT = `{ webPixel { id } }`;
+
 /**
  * fetchCustomers() (slice 2 of the REST→GraphQL migration) — requests
  * exactly the fields normalizeCustomer() consumes, nothing more. `query`
@@ -653,6 +659,12 @@ export async function requestShopifyClientCredentialsToken(
 }
 
 const SHOPIFY_REFRESH_TIMEOUT_MS = 15_000;
+/**
+ * Per web-pixel call. An upsert makes at most three calls (create, lookup, update), so one pixel operation is bounded by
+ * 3 x this value, which stays well inside the pixel lease (PIXEL_OP_LEASE_MS in shopify-pixel.service.ts, 60 s): an
+ * activation cannot still be inside a Shopify call after its lease expired and another operation took over.
+ */
+const WEB_PIXEL_CALL_TIMEOUT_MS = 10_000;
 
 /** Shopify's OAuth `error` code from a token-endpoint response body, or null when the body isn't that JSON shape. */
 async function shopifyOAuthErrorCode(response: Response): Promise<string | null> {
@@ -1115,6 +1127,8 @@ export class ShopifyAdapter implements ProviderAdapter, OnModuleInit {
     credentials: Record<string, string>,
     query: string,
     variables: Record<string, unknown>,
+    /** Hard cap for this call. Unset = no cap (existing callers). Web-pixel calls set one so a lease can outlast them. */
+    timeoutMs?: number,
   ): Promise<Record<string, unknown>> {
     const { shopDomain, accessToken } = credentials;
     if (!SHOPIFY_DOMAIN_PATTERN.test(shopDomain)) {
@@ -1131,6 +1145,7 @@ export class ShopifyAdapter implements ProviderAdapter, OnModuleInit {
           Accept: 'application/json',
         },
         body: JSON.stringify({ query, variables }),
+        ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
       });
     } catch (error) {
       throw new ProviderError(
@@ -1293,6 +1308,51 @@ export class ShopifyAdapter implements ProviderAdapter, OnModuleInit {
    * `id` / compliance `shop_id`) and its current myshopify domain. Throws on any failure: a connection must not be
    * stored without its stable identity.
    */
+  /**
+   * Creates (or, with `existingId`, updates) this app's web pixel on the shop. Settings must match the extension's
+   * settings schema. A stored id that Shopify reports NOT_FOUND is re-created. A pixel the app already has but BRAYN has no id for (`TAKEN`) is looked up and updated, so
+   * provisioning is idempotent. Throws ProviderError('web_pixel:<code>') for Shopify-reported user errors.
+   */
+  async upsertWebPixel(credentials: Record<string, string>, settings: Record<string, string>, existingId?: string): Promise<{ id: string }> {
+    const update = async (id: string) => {
+      const data = await this.graphqlRequest(credentials, SHOPIFY_WEB_PIXEL_UPDATE, { id, webPixel: { settings } }, WEB_PIXEL_CALL_TIMEOUT_MS);
+      return this.webPixelResult(data, 'webPixelUpdate');
+    };
+    if (existingId) {
+      try {
+        return await update(existingId);
+      } catch (error) {
+        // Only a confirmed NOT_FOUND (the merchant or Shopify deleted the pixel) falls through to re-create it.
+        // Any other failure (transport, scope, throttling, invalid settings) is surfaced, never answered by creating.
+        if (!(error instanceof ProviderError) || error.message !== 'web_pixel:NOT_FOUND') throw error;
+      }
+    }
+
+    const created = await this.graphqlRequest(credentials, SHOPIFY_WEB_PIXEL_CREATE, { webPixel: { settings } }, WEB_PIXEL_CALL_TIMEOUT_MS);
+    const payload = created.webPixelCreate as { userErrors?: Array<{ code?: string }>; webPixel?: { id?: string } } | undefined;
+    if (payload?.webPixel?.id) return { id: payload.webPixel.id };
+    if (payload?.userErrors?.some((error) => error.code === 'TAKEN')) {
+      const current = await this.graphqlRequest(credentials, SHOPIFY_WEB_PIXEL_CURRENT, {}, WEB_PIXEL_CALL_TIMEOUT_MS);
+      const id = (current.webPixel as { id?: string } | null)?.id;
+      if (id) return update(id);
+    }
+    throw new ProviderError(`web_pixel:${payload?.userErrors?.[0]?.code ?? 'unknown'}`);
+  }
+
+  /** Removes this app's web pixel. A pixel that is already gone is success. */
+  async deleteWebPixel(credentials: Record<string, string>, id: string): Promise<void> {
+    const data = await this.graphqlRequest(credentials, SHOPIFY_WEB_PIXEL_DELETE, { id }, WEB_PIXEL_CALL_TIMEOUT_MS);
+    const payload = data.webPixelDelete as { userErrors?: Array<{ code?: string }> } | undefined;
+    const error = payload?.userErrors?.[0];
+    if (error && error.code !== 'NOT_FOUND') throw new ProviderError(`web_pixel:${error.code ?? 'unknown'}`);
+  }
+
+  private webPixelResult(data: Record<string, unknown>, key: string): { id: string } {
+    const payload = data[key] as { userErrors?: Array<{ code?: string }>; webPixel?: { id?: string } } | undefined;
+    if (payload?.webPixel?.id) return { id: payload.webPixel.id };
+    throw new ProviderError(`web_pixel:${payload?.userErrors?.[0]?.code ?? 'unknown'}`);
+  }
+
   async fetchShopIdentity(credentials: Record<string, string>): Promise<{ shopId: string; myshopifyDomain: string }> {
     const data = await this.graphqlRequest(credentials, SHOPIFY_SHOP_IDENTITY_QUERY, {});
     const shop = data.shop as { id?: unknown; myshopifyDomain?: unknown } | undefined;

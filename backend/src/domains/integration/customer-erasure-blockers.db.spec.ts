@@ -32,6 +32,8 @@ import {
 import type { IngestWebsiteEventInput } from '../website-tracking/dto/ingest-website-event.schema';
 import { IntegrationService } from './integration.service';
 import { CustomerErasureService } from './customer-erasure.service';
+import { LockBusyError } from '../../database/lock-wait';
+import { ConflictError } from '../../common/errors/app-error';
 
 /**
  * Release-blocker regressions for person-level erasure:
@@ -374,15 +376,17 @@ describe('Customer erasure release blockers (real DB)', { timeout: 180_000 }, ()
       await identity.resolveMany(ws.b.id, 'woocommerce', [externalId, 'load-0']);
     });
 
-    const results = await Promise.allSettled([
-      ...work.map((run) => run()),
-      erasure.eraseCanonicalCustomer(ws.b.id, victim, 'clerk_owner'),
-    ]);
+    const all = [...work, () => erasure.eraseCanonicalCustomer(ws.b.id, victim, 'clerk_owner')];
+    const results = await Promise.allSettled(all.map((run) => run()));
 
-    const failures = results
-      .filter((result) => result.status === 'rejected')
-      .map((result) => String((result as PromiseRejectedResult).reason));
-    expect(failures).toEqual([]);
+    // Lock waits are bounded: under contention an operation may give up as busy (writers: LockBusyError; the erasure:
+    // a retryable conflict). Nothing else may fail (a deadlock 40P01 or a foreign-key error would show here).
+    const busy = (reason: unknown) =>
+      reason instanceof LockBusyError || (reason instanceof ConflictError && /busy/i.test(reason.message));
+    const rejected = results.flatMap((result, i) => (result.status === 'rejected' ? [{ i, reason: result.reason as unknown }] : []));
+    expect(rejected.filter((r) => !busy(r.reason)).map((r) => String(r.reason))).toEqual([]);
+    // Every operation that gave up succeeds when retried without the contention.
+    for (const { i } of rejected) await all[i]!();
     expect(await canonicalWithEmail(ws.b.id, 'victim@example.com')).toEqual([]);
   });
 });

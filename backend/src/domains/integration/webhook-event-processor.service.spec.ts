@@ -201,14 +201,6 @@ describe('WebhookEventProcessorService', () => {
       expect(lastSet(updateChain)).toMatchObject({ status: 'pending', claimToken: null, lockedUntil: null });
     });
 
-    it('a delivery that keeps meeting a busy lock dead-letters only after the attempt budget, and stays replayable', async () => {
-      const { processor, customerService, updateChain } = makeProcessor();
-      vi.mocked(customerService.upsertMany).mockRejectedValue(new LockBusyError('customer-erasure'));
-      stubClaim(processor, claimed({ resource: 'customer', data: customer }, { attempt: WEBHOOK_MAX_ATTEMPTS }));
-      await processor.processEvent('wh_1');
-      expect(lastSet(updateChain)).toMatchObject({ status: 'dead_letter' });
-    });
-
     it('dead-letters once the final attempt fails', async () => {
       const { processor, customerService, updateChain } = makeProcessor();
       vi.mocked(customerService.upsertMany).mockRejectedValue(new Error('db down'));

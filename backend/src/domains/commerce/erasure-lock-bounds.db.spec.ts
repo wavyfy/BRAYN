@@ -125,7 +125,7 @@ describe('Erasure lock bounds (real DB)', { timeout: 120_000 }, () => {
     await write.done;
 
     const erasure = await hold((tx) => lockCatalogForErasure(tx, integrationId, 400));
-    expect((await timed(() => db.transaction((tx) => lockCatalogForWrite(tx, integrationId, 400)))).error).toMatchObject({ code: '55P03' });
+    expect((await timed(() => db.transaction((tx) => lockCatalogForWrite(tx, integrationId, 400)))).error).toBeInstanceOf(LockBusyError);
     erasure.release();
     await erasure.done;
   });

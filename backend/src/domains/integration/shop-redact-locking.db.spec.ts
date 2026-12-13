@@ -45,6 +45,7 @@ describe('shop/redact erasure row locks (real DB)', { timeout: 120_000 }, () => 
   // These tests hold an erasure open on purpose, for longer than a real write is willing to wait.
   products.catalogLockWaitMs = 20_000;
   const erasureService = new (IntegrationService as unknown as new (db: DatabaseService) => IntegrationService)(boundedDatabase);
+  erasureService.erasureLockBudgetMs = 20_000;
   const erase = (integrationId: string) => erasureService.eraseIntegrationForShopRedact(integrationId);
 
   const product = (externalId: string, title: string, at: string): NormalizedProduct => ({
@@ -139,7 +140,7 @@ describe('shop/redact erasure row locks (real DB)', { timeout: 120_000 }, () => 
     throw new Error(`no session like ${like} ever waited on the blocker; the overlap was not exercised`);
   }
 
-  /** 'ok', or the Postgres error code (40P01 deadlock, 23503 foreign key, 55P03 lock not available). */
+  /** 'ok', or the error code: Postgres (40P01 deadlock, 23503 foreign key, 55P03 row lock not available) or BRAYN's own. */
   const outcome = (promise: Promise<unknown>) => {
     const result = promise.then(
       () => 'ok',
@@ -246,7 +247,8 @@ describe('shop/redact erasure row locks (real DB)', { timeout: 120_000 }, () => 
       const storedMeanwhile = (await database.client.select().from(commerceProducts).where(and(eq(commerceProducts.workspaceId, s.workspaceId), eq(commerceProducts.externalId, 'p-timeout')))).length;
       holder.release();
 
-      expect({ first, storedMeanwhile, erasure: await erasure }).toEqual({ first: '55P03', storedMeanwhile: 0, erasure: 'ok' });
+      // A timed-out erasure lock is reported as the typed busy error (503), not the raw 55P03.
+      expect({ first, storedMeanwhile, erasure: await erasure }).toEqual({ first: 'SERVICE_UNAVAILABLE', storedMeanwhile: 0, erasure: 'ok' });
       expect(waitedMs).toBeGreaterThanOrEqual(4_500);
       expect(waitedMs).toBeLessThan(20_000);
       expect(await outcome(write())).toBe('ok');

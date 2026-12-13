@@ -1,0 +1,34 @@
+# Not deployed or registered: `shopify app deploy` is a provider-registration change and needs separate approval (see
+# BRAYN Phase Status). The BRAYN backend provisions one instance per shop (webPixelCreate) when SHOPIFY_WEB_PIXEL_ENABLED.
+# Consent: Shopify runs a web pixel only when the visitor has granted the
+# purposes declared below in regions that require consent (EEA, UK, ...); src/core.ts then re-checks at runtime.
+type = "web_pixel_extension"
+name = "BRAYN Tracking"
+runtime_context = "strict"
+
+# Analytics only. No marketing, no preferences, and the data is never sold or shared.
+[customer_privacy]
+analytics = true
+preferences = false
+marketing = false
+sale_of_data = "disabled"
+
+# Filled in per shop by the BRAYN backend when it creates the pixel; never hard-coded here. Nothing in settings is a
+# secret (a pixel runs in the visitor's browser): `pixelToken` is a revocable, per-workspace, ingest-only token.
+[settings]
+type = "object"
+
+[settings.fields.apiBase]
+name = "API base"
+description = "BRAYN API origin events are sent to."
+type = "single_line_text_field"
+
+[settings.fields.workspaceId]
+name = "Workspace id"
+description = "BRAYN workspace the events belong to."
+type = "single_line_text_field"
+
+[settings.fields.pixelToken]
+name = "Pixel token"
+description = "Ingest-only token for that workspace's Shopify pixel endpoint."
+type = "single_line_text_field"
