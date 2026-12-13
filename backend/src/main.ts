@@ -28,7 +28,7 @@ async function bootstrap() {
 
   // doc 29 §6 — REST API is versioned under /api/v1. health stays
   // unversioned: it's an infrastructure liveness check, not a business API.
-  app.setGlobalPrefix('api/v1', { exclude: ['health'] });
+  app.setGlobalPrefix('api/v1', { exclude: ['health', 'health/ready'] });
 
   const logger = app.get(StructuredLoggerService);
   app.useLogger(logger);

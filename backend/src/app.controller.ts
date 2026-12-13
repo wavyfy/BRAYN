@@ -16,9 +16,17 @@ type DependencyStatus = 'ok' | 'error' | 'not_configured';
 export class AppController {
   constructor(private readonly database: DatabaseService) {}
 
+  /** Liveness: never touches the database, so frequent availability checks don't keep it awake. */
   @Get('health')
   @Public()
-  async health() {
+  health() {
+    return { status: 'ok', uptimeSeconds: Math.round(process.uptime()), timestamp: new Date().toISOString() };
+  }
+
+  /** Database readiness: wakes the database, so probe it sparingly. */
+  @Get('health/ready')
+  @Public()
+  async ready() {
     const database = await this.checkDatabase();
 
     return {

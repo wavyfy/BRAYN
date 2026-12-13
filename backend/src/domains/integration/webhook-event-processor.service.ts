@@ -29,7 +29,10 @@ export const WEBHOOK_LEASE_MS = 2 * 60_000;
 const RETRY_BASE_DELAY_MS = 30_000;
 /** In-process retries within one attempt, for sub-second transient blips (the existing `withRetry` convention). */
 const IN_ATTEMPT_RETRIES = 3;
-const POLL_INTERVAL_MS = 30_000;
+/** Longest the recovery sweep sleeps with nothing scheduled: the bound on noticing another instance's abandoned work. */
+export const WEBHOOK_MAX_IDLE_MS = 60 * 60_000;
+const MIN_SWEEP_DELAY_MS = 1_000;
+const SWEEP_ERROR_MAX_DELAY_MS = 10 * 60_000;
 /** Bounds one poll tick, so a large backlog can't monopolize a tick. */
 const MAX_EVENTS_PER_TICK = 50;
 
@@ -118,6 +121,9 @@ export interface ClaimedWebhookEvent {
 @Injectable()
 export class WebhookEventProcessorService implements OnModuleDestroy {
   private pollTimer?: NodeJS.Timeout;
+  private nextSweepAt = Infinity;
+  private polling?: { maxIdleMs: number; workspaceId?: string };
+  private sweepErrors = 0;
   private ticking = false;
 
   constructor(
@@ -139,6 +145,7 @@ export class WebhookEventProcessorService implements OnModuleDestroy {
       await this.processEvent(event.payload.webhookEventId);
     } catch (error) {
       // The row is still pending (or its claim will expire) — the poller picks it up.
+      this.wakeWithin(RETRY_BASE_DELAY_MS);
       this.logger.event('error', 'Webhook wake-up processing threw; left for the recovery poller', 'WebhookEventProcessorService', {
         webhookEventId: event.payload.webhookEventId,
         integrationId: event.entityId,
@@ -168,16 +175,45 @@ export class WebhookEventProcessorService implements OnModuleDestroy {
     return processed;
   }
 
-  startPolling(intervalMs = POLL_INTERVAL_MS): void {
-    if (this.pollTimer) return;
-    this.pollTimer = setInterval(() => void this.tick(), intervalMs);
-    this.pollTimer.unref();
-    void this.tick(); // recover any backlog left by the previous process right away
+  /**
+   * Recovery sweep without a fixed interval, so an idle database can suspend: it sweeps at start (restart
+   * recovery), then sleeps until the earliest pending retry or lease expiry, capped at `maxIdleMs`.
+   */
+  startPolling(options: { maxIdleMs?: number; workspaceId?: string } = {}): void {
+    if (this.polling) return;
+    this.polling = { maxIdleMs: options.maxIdleMs ?? WEBHOOK_MAX_IDLE_MS, workspaceId: options.workspaceId };
+    void this.tick();
   }
 
   onModuleDestroy(): void {
-    clearInterval(this.pollTimer);
+    this.polling = undefined;
+    clearTimeout(this.pollTimer);
     this.pollTimer = undefined;
+    this.nextSweepAt = Infinity;
+  }
+
+  /** Brings the next sweep forward to at most `delayMs` from now; never pushes it back. No-op unless polling. */
+  private wakeWithin(delayMs: number): void {
+    if (!this.polling) return;
+    const delay = Math.min(Math.max(delayMs, MIN_SWEEP_DELAY_MS), this.polling.maxIdleMs);
+    const at = Date.now() + delay;
+    if (at >= this.nextSweepAt) return;
+    clearTimeout(this.pollTimer);
+    this.nextSweepAt = at;
+    this.pollTimer = setTimeout(() => void this.tick(), delay);
+    this.pollTimer.unref();
+  }
+
+  /** Milliseconds (DB clock) until the earliest pending retry or claim expiry; null when there is neither. */
+  async msUntilNextDue(scope: { workspaceId?: string } = {}): Promise<number | null> {
+    const t = integrationWebhookEvents;
+    const [row] = await this.database.client
+      .select({
+        ms: sql<string | null>`extract(epoch from (min(case when ${t.status} = 'pending' then ${t.nextAttemptAt} else ${t.lockedUntil} end) - now())) * 1000`,
+      })
+      .from(t)
+      .where(and(inArray(t.status, ['pending', 'processing']), scope.workspaceId ? eq(t.workspaceId, scope.workspaceId) : undefined));
+    return row?.ms == null ? null : Number(row.ms);
   }
 
   /**
@@ -276,13 +312,15 @@ export class WebhookEventProcessorService implements OnModuleDestroy {
     // Persisted alongside the row (doc 21 "Processing Failure") — scrubbed like any other log destination.
     const error = scrubSensitive(rawMessage);
     const exhausted = options.permanent || claimed.attempt >= WEBHOOK_MAX_ATTEMPTS;
+    const retryDelayMs = RETRY_BASE_DELAY_MS * 2 ** (claimed.attempt - 1);
     const recorded = exhausted
       ? await this.finish(claimed, { status: 'dead_letter', error })
       : await this.finish(claimed, {
           status: 'pending',
           error,
-          nextAttemptAt: sql`now() + ${RETRY_BASE_DELAY_MS * 2 ** (claimed.attempt - 1)} * interval '1 millisecond'`,
+          nextAttemptAt: sql`now() + ${retryDelayMs} * interval '1 millisecond'`,
         });
+    if (!exhausted) this.wakeWithin(retryDelayMs);
 
     this.logger.event(
       'error',
@@ -307,17 +345,26 @@ export class WebhookEventProcessorService implements OnModuleDestroy {
   }
 
   private async tick(): Promise<void> {
-    if (this.ticking) return;
+    this.nextSweepAt = Infinity;
+    // The running sweep reschedules from the database when it ends, so nothing is lost by skipping.
+    if (this.ticking || !this.polling) return;
     this.ticking = true;
+    const { maxIdleMs, workspaceId } = this.polling;
+    let delay = maxIdleMs;
     try {
-      await this.processDue();
+      await this.processDue(MAX_EVENTS_PER_TICK, { workspaceId });
+      // +1ms rounding: waking a fraction early would find the row not yet due.
+      delay = Math.ceil((await this.msUntilNextDue({ workspaceId })) ?? maxIdleMs) + 1;
+      this.sweepErrors = 0;
     } catch (error) {
+      delay = Math.min(RETRY_BASE_DELAY_MS * 2 ** this.sweepErrors++, SWEEP_ERROR_MAX_DELAY_MS);
       this.logger.event('error', 'Webhook recovery poll failed', 'WebhookEventProcessorService', {
         error: scrubSensitive(error instanceof Error ? error.message : String(error)),
       });
     } finally {
       this.ticking = false;
     }
+    this.wakeWithin(delay);
   }
 
   private logContext(claimed: ClaimedWebhookEvent) {
