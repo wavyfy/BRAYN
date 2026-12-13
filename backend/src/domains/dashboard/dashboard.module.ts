@@ -20,5 +20,6 @@ import { DashboardController } from './dashboard.controller';
   imports: [WorkspaceModule, CustomerIntelligenceModule, IntelligenceEnginesModule, IntegrationModule],
   controllers: [DashboardController],
   providers: [DashboardService],
+  exports: [DashboardService],
 })
 export class DashboardModule {}

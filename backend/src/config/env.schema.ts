@@ -65,6 +65,8 @@ export const envSchema = z.object({
   // exactly 'true': deploying code never changes how any existing merchant is tracked. Needs the pixel extension to be
   // deployed in the Shopify app and the app's write_pixels / read_customer_events scopes granted on the shop.
   SHOPIFY_WEB_PIXEL_ENABLED: z.enum(['true', 'false']).default('false'),
+  // Enables document endpoints and Analyst document retrieval after the knowledge migration is applied.
+  BRAYN_KNOWLEDGE_DOCUMENTS_ENABLED: z.enum(['true', 'false']).default('false'),
 
   // Billing (domains/billing). Razorpay, Test Mode only: there is no 'live' value, and a key id that is not
   // `rzp_test_` is ignored. Both switches are OFF unless set exactly; deploying code never enables them.

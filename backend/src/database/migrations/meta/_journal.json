@@ -414,6 +414,13 @@
       "when": 1797071747591,
       "tag": "0058_billing",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1797137063929,
+      "tag": "0059_knowledge_documents",
+      "breakpoints": true
     }
   ]
 }
