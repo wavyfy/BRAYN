@@ -116,6 +116,15 @@ export class AllExceptionsFilter implements ExceptionFilter {
       return;
     }
 
+    // pg-pool's connect timeout (POOL_CONNECTION_TIMEOUT_MS): the pool is busy, the request never ran. Retryable.
+    if (exception instanceof Error && exception.message === 'timeout exceeded when trying to connect') {
+      this.logger.event('warn', 'Database connection pool exhausted', 'AllExceptionsFilter', { code: ErrorCode.SERVICE_UNAVAILABLE, requestId });
+      this.send(reply, HttpStatus.SERVICE_UNAVAILABLE, {
+        error: { code: ErrorCode.SERVICE_UNAVAILABLE, message: 'The service is temporarily busy. Please try again shortly.', requestId },
+      });
+      return;
+    }
+
     // An unhandled exception's message/stack is unstructured — unlike every
     // AppError/HttpException branch above, this text was never written by
     // BRAYN code with logging in mind (a third-party SDK error, a raw driver
