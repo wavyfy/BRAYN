@@ -17,6 +17,8 @@ export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 export const MAX_EXTRACTED_CHARS = 500_000;
 const MAX_PDF_PAGES = 500;
 const PARSE_TIMEOUT_MS = 20_000;
+/** Process memory a parse may add before its worker is killed (inflate buffers are outside the worker's heap limit). */
+const MAX_PARSE_RSS_GROWTH_BYTES = 512 * 1024 * 1024;
 
 export type ParseResult = { ok: true; text: string } | { ok: false; reason: KnowledgeParseFailure };
 
@@ -34,9 +36,11 @@ export function detectFileType(fileName: string, data: Buffer): KnowledgeFileTyp
   return type; // txt/md: validated as strict UTF-8 during extraction
 }
 
-export async function extractText(type: KnowledgeFileType, data: Buffer): Promise<ParseResult> {
-  const result = type === 'txt' || type === 'md' ? decodeUtf8(data) : await extractInWorker(type, data);
+export async function extractText(type: KnowledgeFileType, data: Buffer, maxRssGrowth = MAX_PARSE_RSS_GROWTH_BYTES): Promise<ParseResult> {
+  const result = type === 'txt' || type === 'md' ? decodeUtf8(data) : await extractInWorker(type, data, maxRssGrowth);
   if (!result.ok) return result;
+  // Bounds the main-thread work below before doing any of it.
+  if (result.text.length > MAX_EXTRACTED_CHARS * 2) return { ok: false, reason: 'too_much_text' };
   const text = normalize(result.text);
   if (text.length === 0) return { ok: false, reason: 'empty_text' };
   if (text.length > MAX_EXTRACTED_CHARS) return { ok: false, reason: 'too_much_text' };
@@ -57,7 +61,9 @@ function normalize(text: string): string {
   return text
     .replace(/\r\n?/g, '\n')
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
-    .replace(/[ \t]+\n/g, '\n')
+    .split('\n')
+    .map((line) => line.trimEnd()) // not a regex: /[ \t]+\n/ is quadratic on long runs of spaces
+    .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 }
@@ -76,6 +82,7 @@ const { pathToFileURL } = require('node:url');
     if (type === 'docx') {
       const mammoth = require(mammothPath);
       const result = await mammoth.extractRawText({ buffer: Buffer.from(data) });
+      if (result.value.length > maxChars * 2) { parentPort.postMessage({ ok: false, reason: 'too_much_text' }); return; }
       parentPort.postMessage({ ok: true, text: result.value });
       return;
     }
@@ -100,7 +107,7 @@ const { pathToFileURL } = require('node:url');
 })();
 `;
 
-function extractInWorker(type: 'pdf' | 'docx', data: Buffer): Promise<ParseResult> {
+function extractInWorker(type: 'pdf' | 'docx', data: Buffer, maxRssGrowth: number): Promise<ParseResult> {
   return new Promise((resolve) => {
     let settled = false;
     const worker = new Worker(WORKER_SOURCE, {
@@ -121,10 +128,16 @@ function extractInWorker(type: 'pdf' | 'docx', data: Buffer): Promise<ParseResul
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      clearInterval(watchdog);
       void worker.terminate();
       resolve(result);
     };
     const timer = setTimeout(() => finish({ ok: false, reason: 'timeout' }), PARSE_TIMEOUT_MS);
+    // shortcut: watches whole-process RSS every 50 ms; move parsing to a memory-limited process if uploads grow.
+    const startRss = process.memoryUsage.rss();
+    const watchdog = setInterval(() => {
+      if (process.memoryUsage.rss() - startRss > maxRssGrowth) finish({ ok: false, reason: 'too_large' });
+    }, 50);
     worker.on('message', (message: ParseResult) =>
       finish(message.ok ? { ok: true, text: String(message.text) } : { ok: false, reason: message.reason }),
     );

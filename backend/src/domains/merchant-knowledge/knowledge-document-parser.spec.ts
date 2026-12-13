@@ -25,6 +25,18 @@ describe('extractText', () => {
     expect(result).toEqual({ ok: true, text: expect.stringContaining('Refunds within 30 days') });
   });
 
+  it('rejects a huge run of spaces quickly instead of blocking the event loop', async () => {
+    const started = Date.now();
+    const result = await extractText('txt', Buffer.from(`a${' '.repeat(2_000_000)}b`));
+    expect(result).toEqual({ ok: false, reason: 'too_much_text' });
+    expect(await extractText('txt', Buffer.from(`a${' '.repeat(900_000)}b`))).toEqual({ ok: false, reason: 'too_much_text' });
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+
+  it('kills a parse that grows process memory past the limit', async () => {
+    expect(await extractText('docx', buildDocx(['x'.repeat(100_000)]), 1024)).toEqual({ ok: false, reason: 'too_large' });
+  });
+
   it('extracts text from a DOCX', async () => {
     const result = await extractText('docx', buildDocx(['Wholesale minimum is 50 units.', 'Second paragraph.']));
     expect(result.ok && result.text).toContain('Wholesale minimum is 50 units.');

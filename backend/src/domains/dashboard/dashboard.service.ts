@@ -49,7 +49,7 @@ export class DashboardService {
   }
 
   /**
-   * Read-only workspace analytics for Ask BRAYN and the `/dashboard/analytics` route: aggregate counts
+   * Read-only workspace analytics for Ask BRAYN: aggregate counts
    * only — no customer identities, contact details or per-customer rows, so every workspace role may
    * read it (doc28 Dashboard: Read for all Phase 1 roles).
    *
