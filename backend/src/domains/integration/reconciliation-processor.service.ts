@@ -23,6 +23,8 @@ interface ReconcileCounts {
   checked: number;
   found: number;
   repaired: number;
+  /** Pages given up after every retry. Any makes the run 'partial', whatever the other counters add up to. */
+  failedPages: number;
 }
 
 /**
@@ -86,7 +88,7 @@ export class ReconciliationProcessorService {
     }
 
     const adapter = this.providerRegistry.get(provider);
-    let counts: ReconcileCounts = { checked: 0, found: 0, repaired: 0 };
+    let counts: ReconcileCounts = { checked: 0, found: 0, repaired: 0, failedPages: 0 };
 
     try {
       if (adapter.fetchCustomers) {
@@ -103,10 +105,10 @@ export class ReconciliationProcessorService {
       }
       // Depends on both products and collections already being reconciled above.
       if (adapter.fetchCollects) {
-        await this.reconcileCollects(adapter, credentials, workspaceId, integrationId, provider, runId, counts);
+        counts = await this.reconcileCollects(adapter, credentials, workspaceId, integrationId, provider, runId, counts);
       }
 
-      await this.reconciliationRunService.completeReconciliationRun(runId);
+      await this.reconciliationRunService.completeReconciliationRun(runId, counts.failedPages);
     } catch (error) {
       await this.reconciliationRunService.failReconciliationRun(
         runId,
@@ -125,7 +127,7 @@ export class ReconciliationProcessorService {
     start: ReconcileCounts,
   ): Promise<ReconcileCounts> {
     let cursor: string | undefined;
-    let { checked, found, repaired } = start;
+    let { checked, found, repaired, failedPages } = start;
 
     do {
       const page = await adapter.fetchCustomers!(credentials, cursor);
@@ -144,6 +146,7 @@ export class ReconciliationProcessorService {
         repaired += discrepancies;
       } catch {
         // Leave `found` counted but not repaired — mirrors ImportProcessorService's per-page failure tolerance.
+        failedPages += 1;
       }
 
       checked += page.customers.length;
@@ -156,7 +159,7 @@ export class ReconciliationProcessorService {
       });
     } while (cursor);
 
-    return { checked, found, repaired };
+    return { checked, found, repaired, failedPages };
   }
 
   private async reconcileProducts(
@@ -169,7 +172,7 @@ export class ReconciliationProcessorService {
     start: ReconcileCounts,
   ): Promise<ReconcileCounts> {
     let cursor: string | undefined;
-    let { checked, found, repaired } = start;
+    let { checked, found, repaired, failedPages } = start;
 
     do {
       const page = await adapter.fetchProducts!(credentials, cursor);
@@ -185,6 +188,7 @@ export class ReconciliationProcessorService {
         repaired += discrepancies;
       } catch {
         // Leave `found` counted but not repaired — mirrors ImportProcessorService's per-page failure tolerance.
+        failedPages += 1;
       }
 
       checked += page.products.length;
@@ -197,7 +201,7 @@ export class ReconciliationProcessorService {
       });
     } while (cursor);
 
-    return { checked, found, repaired };
+    return { checked, found, repaired, failedPages };
   }
 
   private async reconcileOrders(
@@ -210,7 +214,7 @@ export class ReconciliationProcessorService {
     start: ReconcileCounts,
   ): Promise<ReconcileCounts> {
     let cursor: string | undefined;
-    let { checked, found, repaired } = start;
+    let { checked, found, repaired, failedPages } = start;
 
     do {
       const page = await adapter.fetchOrders!(credentials, cursor);
@@ -229,6 +233,7 @@ export class ReconciliationProcessorService {
         repaired += discrepancies;
       } catch {
         // Leave `found` counted but not repaired — mirrors ImportProcessorService's per-page failure tolerance.
+        failedPages += 1;
       }
 
       checked += page.orders.length;
@@ -241,7 +246,7 @@ export class ReconciliationProcessorService {
       });
     } while (cursor);
 
-    return { checked, found, repaired };
+    return { checked, found, repaired, failedPages };
   }
 
   private async reconcileCollections(
@@ -254,7 +259,7 @@ export class ReconciliationProcessorService {
     start: ReconcileCounts,
   ): Promise<ReconcileCounts> {
     let cursor: string | undefined;
-    let { checked, found, repaired } = start;
+    let { checked, found, repaired, failedPages } = start;
 
     do {
       const page = await adapter.fetchCollections!(credentials, cursor);
@@ -270,6 +275,7 @@ export class ReconciliationProcessorService {
         repaired += discrepancies;
       } catch {
         // Leave `found` counted but not repaired — mirrors ImportProcessorService's per-page failure tolerance.
+        failedPages += 1;
       }
 
       checked += page.collections.length;
@@ -282,7 +288,7 @@ export class ReconciliationProcessorService {
       });
     } while (cursor);
 
-    return { checked, found, repaired };
+    return { checked, found, repaired, failedPages };
   }
 
   /**
@@ -302,7 +308,7 @@ export class ReconciliationProcessorService {
     start: ReconcileCounts,
   ): Promise<ReconcileCounts> {
     let cursor: string | undefined;
-    let { checked, repaired } = start;
+    let { checked, repaired, failedPages } = start;
     const { found } = start;
 
     do {
@@ -311,6 +317,7 @@ export class ReconciliationProcessorService {
         repaired += await withRetry(() => this.collectionService.upsertCollects(workspaceId, integrationId, provider, page.collects));
       } catch {
         // Leave this page's collects uncounted as repaired — mirrors ImportProcessorService's per-page failure tolerance.
+        failedPages += 1;
       }
 
       checked += page.collects.length;
@@ -322,7 +329,7 @@ export class ReconciliationProcessorService {
       });
     } while (cursor);
 
-    return { checked, found, repaired };
+    return { checked, found, repaired, failedPages };
   }
 }
 

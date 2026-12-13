@@ -4,6 +4,7 @@ import { commerceProducts } from '../../database/schema/commerce-products';
 import { commerceProductVariants } from '../../database/schema/commerce-product-variants';
 import { DatabaseService } from '../../database/database.service';
 import type { IntegrationProvider } from '../integration/dto/connect-integration.schema';
+import { lockWithin, WRITER_LOCK_WAIT_MS, type LockBudget } from '../../database/lock-wait';
 
 export interface NormalizedVariant {
   externalId: string;
@@ -43,18 +44,19 @@ const byExternalId = (a: { externalId: string }, b: { externalId: string }) =>
  * erasure takes it exclusive, each before its first row lock, so the two never hold catalog rows at the same time.
  * It orders them only: it does not stop a write that runs after an erasure from storing data again.
  *
- * A write waits only a bounded time: each waiter holds a pooled connection, so unbounded waits for one store's erasure
- * could starve every tenant. On timeout the write fails (55P03) and the caller's retry/backoff applies.
+ * Both sides wait only a bounded time: each waiter holds a pooled connection, so unbounded waits for one store's erasure
+ * could starve every tenant. On timeout the caller gets LockBusyError and its retry handling applies.
  */
 const catalogLockKey = (integrationId: string) => `catalog-erasure:${integrationId}`;
-export const CATALOG_LOCK_WAIT_MS = 5_000;
-export async function lockCatalogForWrite(tx: Pick<DatabaseService['client'], 'execute'>, integrationId: string, waitMs: number) {
-  await tx.execute(sql`select set_config('lock_timeout', ${`${waitMs}ms`}, true)`);
-  await tx.execute(sql`select pg_advisory_xact_lock_shared(hashtextextended(${catalogLockKey(integrationId)}, 0))`);
-  await tx.execute(sql`set local lock_timeout to default`); // the limit is for this lock only, not later row locks
-}
-export const lockCatalogForErasure = (tx: Pick<DatabaseService['client'], 'execute'>, integrationId: string) =>
-  tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${catalogLockKey(integrationId)}, 0))`);
+export const CATALOG_LOCK_WAIT_MS = WRITER_LOCK_WAIT_MS;
+export const lockCatalogForWrite = (tx: Pick<DatabaseService['client'], 'execute'>, integrationId: string, waitMs: number) =>
+  lockWithin(tx, waitMs, 'catalog-erasure:shared', () =>
+    tx.execute(sql`select pg_advisory_xact_lock_shared(hashtextextended(${catalogLockKey(integrationId)}, 0))`),
+  );
+export const lockCatalogForErasure = (tx: Pick<DatabaseService['client'], 'execute'>, integrationId: string, limit: number | LockBudget) =>
+  lockWithin(tx, limit, 'catalog-erasure:exclusive', () =>
+    tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${catalogLockKey(integrationId)}, 0))`),
+  );
 
 export interface ProductVariantListItem {
   id: string;

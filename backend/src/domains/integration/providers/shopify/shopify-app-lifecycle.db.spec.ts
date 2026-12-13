@@ -1,5 +1,5 @@
 import { createHmac, randomUUID } from 'node:crypto';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { eq } from 'drizzle-orm';
@@ -103,8 +103,15 @@ describe('Shopify app-installed store lifecycle (real DB)', { timeout: 30_000 },
     expect(result.status).toBe('accepted');
     await processor.processEvent((result as { webhookEventId: string }).webhookEventId);
 
-    const rows = await db.client.select().from(commerceCustomers).where(eq(commerceCustomers.workspaceId, workspaceId));
-    expect(rows.map((r) => r.externalId)).toEqual([customerId]);
+    // ingest() also wakes processing in the background, which usually claims the delivery first (the call above is
+    // then a no-op), so wait for whichever worker has it.
+    await vi.waitFor(
+      async () => {
+        const rows = await db.client.select().from(commerceCustomers).where(eq(commerceCustomers.workspaceId, workspaceId));
+        expect(rows.map((r) => r.externalId)).toEqual([customerId]);
+      },
+      { timeout: 20_000, interval: 250 },
+    );
   });
 
   it('rejects a business webhook with an invalid signature, persisting nothing', async () => {

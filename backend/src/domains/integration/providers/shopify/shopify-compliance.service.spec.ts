@@ -8,6 +8,7 @@ import type { IntegrationService } from '../../integration.service';
 import type { ConfigService } from '@nestjs/config';
 import type { Env } from '../../../../config/env.schema';
 import type { StructuredLoggerService } from '../../../../common/logging/structured-logger.service';
+import { LockBudget } from '../../../../database/lock-wait';
 
 const CLIENT_SECRET = 'shpss_test_secret';
 
@@ -228,7 +229,7 @@ describe('ShopifyComplianceService', () => {
       const rawBody = JSON.stringify({ shop_id: 954889, shop_domain: 'wavyfyy.myshopify.com' });
       await service.handle('shop/redact', rawBody, { 'x-shopify-hmac-sha256': sign(rawBody) });
 
-      expect(integrationService.eraseIntegrationForShopRedact).toHaveBeenCalledWith('int_1');
+      expect(integrationService.eraseIntegrationForShopRedact).toHaveBeenCalledWith('int_1', expect.any(LockBudget));
     });
 
     it('erases every integration that holds the store, live or disconnected', async () => {
@@ -246,8 +247,11 @@ describe('ShopifyComplianceService', () => {
       const rawBody = JSON.stringify({ shop_id: 954889, shop_domain: 'wavyfyy.myshopify.com' });
       await service.handle('shop/redact', rawBody, { 'x-shopify-hmac-sha256': sign(rawBody) });
 
-      expect(integrationService.eraseIntegrationForShopRedact).toHaveBeenNthCalledWith(1, 'int_old');
-      expect(integrationService.eraseIntegrationForShopRedact).toHaveBeenNthCalledWith(2, 'int_live');
+      expect(integrationService.eraseIntegrationForShopRedact).toHaveBeenNthCalledWith(1, 'int_old', expect.any(LockBudget));
+      expect(integrationService.eraseIntegrationForShopRedact).toHaveBeenNthCalledWith(2, 'int_live', expect.any(LockBudget));
+      // One lock-wait budget per delivery, shared by every holder.
+      const calls = vi.mocked(integrationService.eraseIntegrationForShopRedact).mock.calls;
+      expect(calls[1]![1]).toBe(calls[0]![1]);
     });
 
     it('does nothing (but still acknowledges) when the shop is unrecognized', async () => {

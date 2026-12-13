@@ -18,7 +18,7 @@ function makeSelectChain(result: unknown) {
 
 /** resolveMany runs in a transaction under the erasure lock — run it against the same mocked client, lock as a no-op. */
 function makeIdentityService(client: Record<string, unknown>) {
-  const tx = Object.assign(client, { execute: vi.fn(async () => undefined) });
+  const tx = Object.assign(client, { execute: vi.fn(async () => ({ rows: [{ setting: '0' }] })) });
   return new IdentityResolutionService({ client, transaction: (fn: (t: unknown) => unknown) => fn(tx) } as unknown as DatabaseService);
 }
 

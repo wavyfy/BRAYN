@@ -11,7 +11,7 @@ import { commerceOrders } from '../../database/schema/commerce-orders';
 import { websiteEvents } from '../../database/schema/website-events';
 import { websiteSessions } from '../../database/schema/website-sessions';
 import { websiteVisitors } from '../../database/schema/website-visitors';
-import { NotFoundError } from '../../common/errors/app-error';
+import { NotFoundError, ConflictError } from '../../common/errors/app-error';
 import {
   ErasedIdentifierService,
   emailIdentifier,
@@ -20,6 +20,7 @@ import {
   type ErasedIdentifier,
 } from '../commerce/erased-identifier.service';
 import { IntegrationService } from './integration.service';
+import { LockBusyError } from '../../database/lock-wait';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Bounds the merge-chain walks below; real chains are 1–2 deep. */
@@ -70,7 +71,10 @@ export class CustomerErasureService {
     this.erasedIdentifiers.requireConfigured();
 
     return this.database.transaction(async (tx) => {
-      await this.erasedIdentifiers.lockExclusive(tx, workspaceId);
+      await this.erasedIdentifiers.lockExclusive(tx, workspaceId).catch((error: unknown) => {
+        // Nothing has been read or deleted yet; the transaction rolls back and the merchant can simply try again.
+        throw error instanceof LockBusyError ? new ConflictError('Customer data is busy right now. Try the erasure again.') : error;
+      });
 
       const rootId = await this.resolveSurvivor(tx, workspaceId, canonicalCustomerId);
       const personIds = await this.withMergedIn(tx, workspaceId, rootId);

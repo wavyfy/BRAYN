@@ -6,6 +6,9 @@ import { integrationImportRuns } from '../../database/schema/integration-import-
 import { ConflictError, NotFoundError } from '../../common/errors/app-error';
 import { scrubSensitive } from '../../common/logging/scrub-sensitive';
 import type { IntegrationProvider } from './dto/connect-integration.schema';
+import { StructuredLoggerService } from '../../common/logging/structured-logger.service';
+
+const logger = new StructuredLoggerService();
 
 /**
  * Tracks initial-import runs (doc 06/20 — Initial Import: progress
@@ -92,12 +95,23 @@ export class ImportRunService {
   /** Completes a running import. `succeeded` unless any records failed along the way, in which case `partial`. */
   async completeImportRun(runId: string) {
     const run = await this.getRunningRun(runId);
+    const status = run.recordsFailed > 0 ? 'partial' : 'succeeded';
 
     const [updated] = await this.database.client
       .update(integrationImportRuns)
-      .set({ status: run.recordsFailed > 0 ? 'partial' : 'succeeded', completedAt: new Date() })
+      .set({ status, completedAt: new Date() })
       .where(eq(integrationImportRuns.id, runId))
       .returning();
+
+    if (status === 'partial') {
+      logger.event('warn', 'Import run finished partial', 'ImportRunService', {
+        runId,
+        workspaceId: run.workspaceId,
+        integrationId: run.integrationId,
+        recordsImported: run.recordsImported,
+        recordsFailed: run.recordsFailed,
+      });
+    }
 
     return updated;
   }
