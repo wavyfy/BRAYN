@@ -10,11 +10,11 @@ function makeDatabaseStub(overrides: Partial<DatabaseService>): DatabaseService 
   } as unknown as DatabaseService;
 }
 
-describe('AppController#health', () => {
+describe('AppController', () => {
   it('reports not_configured and overall ok when the database has no URL', async () => {
     const controller = new AppController(makeDatabaseStub({ isConfigured: vi.fn(() => false) }));
 
-    const result = await controller.health();
+    const result = await controller.ready();
 
     expect(result.status).toBe('ok');
     expect(result.checks.database).toBe('not_configured');
@@ -28,7 +28,7 @@ describe('AppController#health', () => {
       }),
     );
 
-    const result = await controller.health();
+    const result = await controller.ready();
 
     expect(result.status).toBe('ok');
     expect(result.checks.database).toBe('ok');
@@ -44,9 +44,16 @@ describe('AppController#health', () => {
       }),
     );
 
-    const result = await controller.health();
+    const result = await controller.ready();
 
     expect(result.status).toBe('degraded');
     expect(result.checks.database).toBe('error');
+  });
+
+  it('answers liveness without touching the database', () => {
+    const ping = vi.fn();
+    const isConfigured = vi.fn(() => true);
+    expect(new AppController(makeDatabaseStub({ isConfigured, ping })).health().status).toBe('ok');
+    expect(ping).not.toHaveBeenCalled();
   });
 });
