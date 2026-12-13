@@ -10,6 +10,8 @@ import { ConnectForm } from './connect-form';
 import { ShopifyConnect } from './shopify-connect';
 import { IntegrationActions, type ImportRun } from './integration-actions';
 import { WooCommerceWebhookSetup, type WooCommerceWebhookSettings } from './woocommerce-webhook-setup';
+import { FlexyPeConnect, FlexyPeSetup, type FlexyPeWebhookSettings } from './flexype-setup';
+import { flexypeUiEnabled } from '@/lib/flexype-ui';
 import { ShopifyPixelSetup } from './shopify-pixel-setup';
 import type { ShopifyPixelState } from '@/app/actions';
 import { WebsiteTrackingConnect, WebsiteTrackingSetup, type WebsiteTrackingSettings } from './website-tracking-setup';
@@ -178,9 +180,14 @@ export default async function IntegrationsPage(props: {
   const websiteTracking = integrations.find((i) => i.provider === 'website_tracking') ?? null;
   const websiteTrackingLive = websiteTracking !== null && websiteTracking.status !== 'disconnected';
 
+  const flexype = integrations.find((i) => i.provider === 'flexype') ?? null;
+  const flexypeLive = flexype !== null && flexype.status !== 'disconnected';
+  // An existing connection keeps its controls even with the UI flag off.
+  const flexypeAvailable = flexypeLive || flexypeUiEnabled();
+
   const woocommerceLive = woocommerce !== null && woocommerce.status !== 'disconnected';
   const shopifyLive = shopify !== null && shopify.status !== 'disconnected';
-  const [shopifyImport, woocommerceImport, websiteTrackingSettings, woocommerceWebhookSettings, shopifyPixel] = await Promise.all([
+  const [shopifyImport, woocommerceImport, websiteTrackingSettings, woocommerceWebhookSettings, shopifyPixel, flexypeSettings] = await Promise.all([
     shopify && shopify.status !== 'disconnected' ? apiFetch(`/api/v1/workspaces/${workspaceId}/integrations/shopify/import`) : null,
     woocommerce && woocommerce.status !== 'disconnected' ? apiFetch(`/api/v1/workspaces/${workspaceId}/integrations/woocommerce/import`) : null,
     // Settings are owner/admin-only on the backend, same as the controls that use them.
@@ -191,6 +198,9 @@ export default async function IntegrationsPage(props: {
     // A pixel-status failure must never take the page down; the card simply stays hidden.
     shopifyLive && canManage
       ? (apiFetch(`/api/v1/workspaces/${workspaceId}/website-tracking/pixel`) as Promise<ShopifyPixelState>).catch(() => null)
+      : null,
+    flexypeLive && canManage
+      ? (apiFetch(`/api/v1/workspaces/${workspaceId}/integrations/flexype/webhook-setup`) as Promise<FlexyPeWebhookSettings>)
       : null,
   ]);
 
@@ -274,12 +284,26 @@ export default async function IntegrationsPage(props: {
                 Abandoned-checkout signals from a third-party checkout such as FlexyPe, if your store uses one.
               </p>
             </div>
-            <StatusBadge tone="neutral" className="w-fit">
-              Coming soon
-            </StatusBadge>
+            {flexypeAvailable ? (
+              <StatusBadge tone={flexype ? statusTone[flexype.status] : 'neutral'} dot className="w-fit capitalize">
+                {flexype?.status ?? 'disconnected'}
+              </StatusBadge>
+            ) : (
+              <StatusBadge tone="neutral" className="w-fit">
+                Coming soon
+              </StatusBadge>
+            )}
           </div>
           <div className="px-5 py-5">
-            <p className="text-[13px] text-muted-foreground">Optional — not needed to use BRAYN with your store. Setup will appear here when available.</p>
+            {!flexypeAvailable ? (
+              <p className="text-[13px] text-muted-foreground">Optional — not needed to use BRAYN with your store. Setup will appear here when available.</p>
+            ) : !canManage ? (
+              <p className="text-[13px] text-muted-foreground">{flexypeLive ? 'Connected. Ask an owner or admin to manage this integration.' : 'Not connected.'}</p>
+            ) : flexypeSettings ? (
+              <FlexyPeSetup workspaceId={workspaceId} settings={flexypeSettings} />
+            ) : (
+              <FlexyPeConnect workspaceId={workspaceId} />
+            )}
           </div>
         </Card>
       </SectionGroup>

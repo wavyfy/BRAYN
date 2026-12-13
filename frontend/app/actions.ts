@@ -222,6 +222,11 @@ export async function generateWebsiteTrackingWriteKey(workspaceId: string): Prom
   return apiFetch(`/api/v1/workspaces/${workspaceId}/website-tracking/write-key`, { method: 'POST' });
 }
 
+/** Mints (and so rotates) the FlexyPe webhook secret; owner/admin only on the backend. */
+export async function generateFlexyPeWebhookSecret(workspaceId: string): Promise<{ webhookSecret: string }> {
+  return apiFetch(`/api/v1/workspaces/${workspaceId}/integrations/flexype/webhook-setup/secret`, { method: 'POST' });
+}
+
 /** Mints (and so rotates) the WooCommerce webhook signing secret; owner/admin only on the backend. */
 export async function generateWooCommerceWebhookSecret(workspaceId: string): Promise<{ webhookSecret: string }> {
   return apiFetch(`/api/v1/workspaces/${workspaceId}/integrations/woocommerce/webhook-setup/secret`, { method: 'POST' });
