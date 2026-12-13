@@ -126,12 +126,24 @@ describe('internal_notification.create definition (#9, Nov 2, 2026)', () => {
     expect(internalNotificationCreate).toMatchObject({ name: INTERNAL_NOTIFICATION_CREATE_ACTION, riskLevel: 'low', requiresApproval: false, allowedRoles: [] });
   });
 
-  it('accepts only opportunityId; customer/type/priority/reason are never input', () => {
+  it('accepts opportunity references without accepting customer or notification content', () => {
     const { internalNotificationCreate } = buildActionRegistry(makeRecommendationService(), {} as OrderService, {} as InternalNotificationService);
     expect(internalNotificationCreate.inputSchema.safeParse({ opportunityId: 'not-a-uuid' }).success).toBe(false);
     expect(internalNotificationCreate.inputSchema.safeParse({}).success).toBe(false);
     const parsed = internalNotificationCreate.inputSchema.parse({ opportunityId: OPPORTUNITY_ID, canonicalCustomerId: 'c', type: 'reorder', priority: 'high', reason: 'x' });
     expect(parsed).toEqual({ opportunityId: OPPORTUNITY_ID });
+  });
+
+  it('dispatches checkout references using the workspace from context, even without a customer', async () => {
+    const createForCheckout = vi.fn(async () => ({ id: 'notif_1', created: true }));
+    const service = { createForCheckout } as unknown as InternalNotificationService;
+    const { internalNotificationCreate } = buildActionRegistry(makeRecommendationService(), {} as OrderService, service);
+    const checkoutSessionId = '55555555-5555-4555-8555-555555555555';
+    expect(internalNotificationCreate.inputSchema.safeParse({ checkoutSessionId }).success).toBe(false);
+    const input = internalNotificationCreate.inputSchema.parse({ checkoutSessionId, automationId: OPPORTUNITY_ID, workspaceId: 'ignored', reason: 'ignored' });
+    expect(input).toEqual({ checkoutSessionId, automationId: OPPORTUNITY_ID });
+    await internalNotificationCreate.execute(input, { workspaceId: WORKSPACE_ID });
+    expect(createForCheckout).toHaveBeenCalledWith(WORKSPACE_ID, checkoutSessionId, OPPORTUNITY_ID);
   });
 
   it('executes against the context workspace/customer and summarizes to the notification id', async () => {

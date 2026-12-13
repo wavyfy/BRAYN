@@ -23,11 +23,21 @@ export class EventBus {
   ) {}
 
   emit<TPayload>(event: DomainEvent<TPayload>): void {
+    this.log(event);
+    this.emitter.emit(event.type, event);
+  }
+
+  /** Waits for every listener; rejects if one that opts out of `suppressErrors` fails. */
+  async emitAsync<TPayload>(event: DomainEvent<TPayload>): Promise<void> {
+    this.log(event);
+    await this.emitter.emitAsync(event.type, event);
+  }
+
+  private log<TPayload>(event: DomainEvent<TPayload>): void {
     this.logger.event('log', event.type, 'EventBus', {
       eventId: event.id,
       workspaceId: event.workspaceId,
       idempotencyKey: event.idempotencyKey,
     });
-    this.emitter.emit(event.type, event);
   }
 }

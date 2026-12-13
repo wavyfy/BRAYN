@@ -125,7 +125,7 @@ export async function updateKnowledgeEntry(workspaceId: string, entryId: string,
 export async function createAutomation(
   workspaceId: string,
   name: string,
-  triggerType?: 'revenue_opportunity.created' | 'customer_health.recalculated',
+  triggerType?: 'revenue_opportunity.created' | 'customer_health.recalculated' | 'checkout.abandoned',
   conditions?: { priorityIn?: string[]; typeIn?: string[] },
   actionType?: 'generate_recommendations' | 'internal_notification.create',
 ) {

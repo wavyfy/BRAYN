@@ -19,8 +19,8 @@ import { canonicalCustomers } from './canonical-customers';
  *
  * Retry (doc16 decision, Nov 2, 2026) is manual and append-only: a retry
  * is a new row with `retryOfRunId` pointing at the failed run it retries,
- * the same `triggerEventId` (so the same idempotency scope), and the same
- * stored `actionInput` — never rebuilt from mutable event/opportunity state.
+ * the same `triggerEventId` and stored `actionInput` — never rebuilt from
+ * mutable state. Checkout runs use the stored session id for idempotency.
  */
 export const automationRuns = pgTable('automation_runs', {
   id: id(),
@@ -28,9 +28,8 @@ export const automationRuns = pgTable('automation_runs', {
   automationId: uuid('automation_id')
     .notNull()
     .references(() => automationDefinitions.id),
-  canonicalCustomerId: uuid('canonical_customer_id')
-    .notNull()
-    .references(() => canonicalCustomers.id),
+  /** Checkout abandonment is workspace-level and does not require a known shopper. */
+  canonicalCustomerId: uuid('canonical_customer_id').references(() => canonicalCustomers.id),
   /** The triggering DomainEvent's own `id` (doc07 — event id for traceability). */
   triggerEventId: text('trigger_event_id').notNull(),
   status: text('status', { enum: ['skipped', 'succeeded', 'failed'] }).notNull(),

@@ -78,7 +78,7 @@ export default async function AutomationDetailPage({ params }: { params: Promise
   const canManage = role === 'owner' || role === 'admin' || role === 'marketing';
   const priorityIn = automation.conditions?.priorityIn ?? [];
   const typeIn = automation.conditions?.typeIn ?? [];
-  const hasConditions = priorityIn.length > 0 || typeIn.length > 0;
+  const hasConditions = automation.triggerType !== 'checkout.abandoned' && (priorityIn.length > 0 || typeIn.length > 0);
 
   return (
     <main>

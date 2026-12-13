@@ -70,6 +70,8 @@ function reviveDates(value: unknown, key = ''): unknown {
 export interface CheckoutAbandonedPayload {
   integrationId: string;
   checkoutSessionId: string;
+  /** Internal row id, independent of the provider's session identifier. */
+  checkoutId: string;
   stage: string;
   occurredAt: string;
   currency: string | null;
@@ -454,11 +456,10 @@ export class WebhookEventProcessorService implements OnModuleDestroy {
           throw new Error(`Checkout signals are not supported for provider "${provider}".`);
         }
         const recorded = await this.checkoutSessionService.record(workspaceId, integrationId, provider, payload.data);
-        if (!recorded.created) {
-          break; // Same provider session already recorded — nothing new happened.
-        }
+        // Emitted and awaited even when the session is already recorded: a delivery is only marked processed once its
+        // listeners succeeded, so a transient failure retries. Listeners are idempotent per checkout.
         // doc21 normalized integration event — no personal data; a customer id only when linked to an existing customer.
-        this.eventBus.emit(
+        await this.eventBus.emitAsync(
           createEvent<CheckoutAbandonedPayload>({
             type: 'checkout.abandoned',
             workspaceId,
@@ -467,6 +468,7 @@ export class WebhookEventProcessorService implements OnModuleDestroy {
             payload: {
               integrationId,
               checkoutSessionId: payload.data.sessionId,
+              checkoutId: recorded.checkoutId,
               stage: payload.data.stage,
               occurredAt: new Date(payload.data.occurredAt).toISOString(),
               currency: payload.data.currency,

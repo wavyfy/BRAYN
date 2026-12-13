@@ -43,7 +43,7 @@ export default async function AutomationsPage({ params }: { params: Promise<{ wo
             <SectionHeader className="border-l-4 border-accent pl-3" title="All automations" count={automations.length > 0 ? `${enabledCount} of ${automations.length} enabled` : undefined} />
             {automations.length === 0 ? (
               <div className="mt-3 overflow-hidden rounded-xl border border-border bg-surface shadow-panel">
-                <EmptyState icon={<AutomationsIcon />} title="No automations yet" message={canManage ? 'Create one to act on new opportunities or health changes automatically.' : 'No automations have been set up in this workspace.'} />
+                <EmptyState icon={<AutomationsIcon />} title="No automations yet" message={canManage ? 'Create one to act on new opportunities, health changes or abandoned checkouts automatically.' : 'No automations have been set up in this workspace.'} />
               </div>
             ) : (
               <div className="mt-3 space-y-6">

@@ -1,6 +1,7 @@
 const TRIGGER_LABELS: Record<string, string> = {
   'revenue_opportunity.created': 'Revenue opportunity created',
   'customer_health.recalculated': 'Customer health recalculated',
+  'checkout.abandoned': 'Checkout abandoned',
 };
 
 function humanize(value: string): string {

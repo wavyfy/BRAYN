@@ -95,3 +95,31 @@ export class ServiceUnavailableError extends AppError {
     super(ErrorCode.SERVICE_UNAVAILABLE, message, HttpStatus.SERVICE_UNAVAILABLE);
   }
 }
+
+/** BYOK: the workspace has no AI provider key. AI features stay off until an owner/admin adds one (no platform fallback). */
+export class AiNotConfiguredError extends AppError {
+  constructor(message = 'AI is not set up for this workspace. An owner or admin can add an AI provider key in Settings.') {
+    super(ErrorCode.AI_NOT_CONFIGURED, message, HttpStatus.CONFLICT);
+  }
+}
+
+/** BYOK: the provider rejected the workspace's key (invalid, revoked, expired or lacking permission). Never carries provider text, which can echo part of the key. */
+export class AiCredentialInvalidError extends AppError {
+  constructor(message = 'The AI provider rejected this workspace\'s API key. An owner or admin can replace it in Settings.') {
+    super(ErrorCode.AI_CREDENTIAL_INVALID, message, HttpStatus.UNPROCESSABLE_ENTITY);
+  }
+}
+
+/** BYOK: the workspace's provider account is out of quota or billing credit. */
+export class AiQuotaExceededError extends AppError {
+  constructor(message = 'The AI provider account for this workspace has no remaining quota. Check billing with the provider.') {
+    super(ErrorCode.AI_QUOTA_EXCEEDED, message, HttpStatus.TOO_MANY_REQUESTS);
+  }
+}
+
+/** BYOK: BRAYN's own per-workspace usage bound (daily requests or concurrency) was reached. */
+export class AiUsageLimitError extends AppError {
+  constructor(message = 'This workspace has reached its AI usage limit. Try again later.') {
+    super(ErrorCode.AI_USAGE_LIMIT, message, HttpStatus.TOO_MANY_REQUESTS);
+  }
+}

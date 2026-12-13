@@ -49,7 +49,7 @@ function makeProcessor(options: { finishResult?: unknown[] } = {}) {
     collectionService,
     identityResolutionService,
     logger,
-    { emit: vi.fn() } as unknown as EventBus,
+    { emit: vi.fn(), emitAsync: vi.fn(async () => {}) } as unknown as EventBus,
     { record: vi.fn() } as unknown as CheckoutSessionService,
   );
 

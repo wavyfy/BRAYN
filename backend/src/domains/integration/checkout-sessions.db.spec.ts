@@ -28,6 +28,7 @@ import {
   CustomerIntelligenceService,
   withoutUnverifiedCheckouts,
 } from '../customer-intelligence/customer-intelligence.service';
+import { AutomationService } from '../automation/automation.service';
 import { IntegrationService } from './integration.service';
 import { WebhookIngestService } from './webhook-ingest.service';
 import {
@@ -83,8 +84,8 @@ describe('Checkout sessions — identity, activity, privacy (real DB)', { timeou
     identity = moduleRef.get(IdentityResolutionService);
     ucir = moduleRef.get(CustomerIntelligenceService);
     const bus = moduleRef.get(EventBus);
-    const emit = bus.emit.bind(bus);
-    vi.spyOn(bus, 'emit').mockImplementation((event: DomainEvent) => {
+    const emit = bus.emitAsync.bind(bus);
+    vi.spyOn(bus, 'emitAsync').mockImplementation((event: DomainEvent) => {
       if (event.type === 'checkout.abandoned')
         emitted.push(event as DomainEvent<CheckoutAbandonedPayload>);
       return emit(event);
@@ -297,10 +298,27 @@ describe('Checkout sessions — identity, activity, privacy (real DB)', { timeou
     expect((await session(sessionId)).canonicalCustomerId).toBe(survivor.id);
   });
 
-  it('records one row per provider session: a redelivered session (new event id) adds nothing and emits nothing', async () => {
+  it('a failed checkout notification retries the delivery instead of losing it', async () => {
+    const automations = moduleRef.get(AutomationService);
+    const runOne = vi
+      .spyOn(automations as unknown as { runOne: () => Promise<void> }, 'runOne')
+      .mockRejectedValueOnce(new Error('transient'));
+    const definition = await automations.create(ws.b, {
+      name: 'Abandoned checkout',
+      triggerType: 'checkout.abandoned',
+      actionType: 'internal_notification.create',
+    });
+    await checkout(ws.b, { email: 'retry@example.com' });
+    expect(runOne).toHaveBeenCalledTimes(2); // the first attempt's failure reached the processor, which tried again
+
+    runOne.mockRestore();
+    await automations.update(ws.b, definition.id, { enabled: false });
+  });
+
+  it('records one row per provider session: a redelivered session (new event id) adds no row and re-announces the same checkout', async () => {
     const sessionId = `sess_${randomUUID()}`;
     await checkout(ws.a, { email: 'stranger@example.com' }, sessionId);
-    const emittedBefore = emitted.length;
+    const first = emitted[emitted.length - 1];
     await checkout(ws.a, { email: 'stranger@example.com' }, sessionId);
 
     expect(
@@ -309,7 +327,7 @@ describe('Checkout sessions — identity, activity, privacy (real DB)', { timeou
         .from(checkoutSessions)
         .where(eq(checkoutSessions.externalSessionId, sessionId)),
     ).toHaveLength(1);
-    expect(emitted.length).toBe(emittedBefore);
+    expect(emitted[emitted.length - 1].payload.checkoutId).toBe(first.payload.checkoutId);
   });
 
   it('activity history shows linked sessions and sessions correlated by the Shopify "FlexyPe Session ID", with the later order, no amounts', async () => {
