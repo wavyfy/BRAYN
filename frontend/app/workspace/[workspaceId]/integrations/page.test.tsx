@@ -25,6 +25,8 @@ function renderPage(
     if (path.endsWith('/integrations')) return integrations;
     if (path === '/api/v1/users/me/workspaces') return [{ id: 'ws_1', role }];
     if (path.endsWith('/import')) return null;
+    if (path.endsWith('/flexype/webhook-setup'))
+      return { webhookUrl: 'https://api/f', webhookVersion: '2026-05', eventTypes: ['ABANDONED_CHECKOUT'], secretConfigured: false };
     if (path.endsWith('/webhook-setup'))
       return { webhookUrl: 'https://api/x', topics: [], secretConfigured: false };
     if (path.endsWith('/website-tracking/settings'))
@@ -73,5 +75,25 @@ describe('IntegrationsPage — onboarding v1 launch readiness', () => {
 
     expect(screen.getByText(/Not yet verified with a real store/)).toBeTruthy();
     expect(screen.getAllByText('Coming soon')).toHaveLength(1); // only the checkout provider card
+  });
+});
+
+describe('IntegrationsPage — FlexyPe', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('offers Connect only when the UI flag is on', async () => {
+    vi.stubEnv('BRAYN_FLEXYPE_UI', 'true');
+    render(await renderPage([]));
+    expect(screen.getByRole('button', { name: 'Connect FlexyPe' })).toBeTruthy();
+  });
+
+  it('keeps setup controls for an existing connection with the flag off, and hides them from non-managers', async () => {
+    const flexype = [{ provider: 'flexype', status: 'connected' }];
+    render(await renderPage(flexype));
+    expect(screen.getByRole('button', { name: 'Disconnect' })).toBeTruthy();
+    cleanup();
+    render(await renderPage(flexype, 'analyst'));
+    expect(screen.queryByRole('button', { name: 'Disconnect' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /webhook secret/ })).toBeNull();
   });
 });
