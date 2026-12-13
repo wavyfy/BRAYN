@@ -249,7 +249,9 @@ export class WebhookEventProcessorService implements OnModuleDestroy {
         lockedUntil: sql`now() + ${WEBHOOK_LEASE_MS} * interval '1 millisecond'`,
         retryCount: sql`${t.retryCount} + 1`,
       })
-      .where(inArray(t.id, claimable))
+      // `= any(array(...))` runs the locking subquery exactly once. With `in (...)` a plan may re-run it and claim
+      // more rows than the limit; only the first is processed and the rest sit until their lease expires.
+      .where(sql`${t.id} = any(array(${claimable}))`)
       .returning({
         id: t.id,
         workspaceId: t.workspaceId,
