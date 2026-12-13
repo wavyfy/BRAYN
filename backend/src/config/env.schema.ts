@@ -65,6 +65,8 @@ export const envSchema = z.object({
   // exactly 'true': deploying code never changes how any existing merchant is tracked. Needs the pixel extension to be
   // deployed in the Shopify app and the app's write_pixels / read_customer_events scopes granted on the shop.
   SHOPIFY_WEB_PIXEL_ENABLED: z.enum(['true', 'false']).default('false'),
+  // Enables document endpoints and Analyst document retrieval after the knowledge migration is applied.
+  BRAYN_KNOWLEDGE_DOCUMENTS_ENABLED: z.enum(['true', 'false']).default('false'),
 
   // Billing (domains/billing). Razorpay, Test Mode only: there is no 'live' value, and a key id that is not
   // `rzp_test_` is ignored. Both switches are OFF unless set exactly; deploying code never enables them.
@@ -78,13 +80,32 @@ export const envSchema = z.object({
   // Operator-only secret for creating and revoking complimentary codes. Unset → those endpoints answer 503.
   BRAYN_BILLING_ADMIN_SECRET: z.string().min(32).optional(),
 
-  // AI provider — OpenAI (locked, doc 02 Pre-Implementation Decisions,
-  // doc 12 AI Architecture). Optional, same convention as
-  // SHOPIFY_APP_CLIENT_*: absent in environments that don't need a real AI
-  // call (most test runs); OpenAiAdapter fails closed if generate() is
-  // actually invoked without it configured. Non-empty when present — a
-  // blank secret is a misconfiguration, not "unset".
+  // AI provider — OpenAI (locked, doc 02 / doc 12). BYOK (workspace_ai_credentials) is gated by BRAYN_BYOK_ENABLED,
+  // on only for exactly 'true'. ON: every workspace supplies its own key and a merchant request never runs on a
+  // platform-funded key (OPENAI_API_KEY is ignored). OFF (default): the pre-BYOK behaviour — the deployment
+  // OPENAI_API_KEY, failing closed if it is absent. Turning BYOK on is an explicit deployment step after acceptance.
+  BRAYN_BYOK_ENABLED: z.enum(['true', 'false']).default('false'),
+  // Non-empty when present — a blank secret is a misconfiguration, not "unset". Used only while BYOK is off.
   OPENAI_API_KEY: z.string().min(1).optional(),
+  // Models a workspace may select; AI_MODEL is always included and is the default for new credentials.
+  AI_SUPPORTED_MODELS: z.string().default(''),
+  // Per-workspace usage controls on the merchant's own key: requests per UTC day, and concurrent requests per
+  // API instance.
+  AI_WORKSPACE_DAILY_REQUEST_LIMIT: z.coerce.number().int().positive().default(500),
+  AI_WORKSPACE_MAX_CONCURRENCY: z.coerce.number().int().positive().default(3),
+  // Live key checks (validate/save/model change) per user per hour, counted in PostgreSQL so the bound holds across
+  // instances and without Redis.
+  AI_CREDENTIAL_CHECKS_PER_HOUR: z.coerce.number().int().positive().default(20),
+  // The only endpoint merchant keys are sent to. Set explicitly so the SDK's own OPENAI_BASE_URL env default can
+  // never redirect them. HTTPS required; plain HTTP only for a loopback stub in local testing.
+  AI_OPENAI_BASE_URL: z
+    .string()
+    .url()
+    .default('https://api.openai.com/v1')
+    .refine((value) => {
+      const url = new URL(value);
+      return url.protocol === 'https:' || (url.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname));
+    }, 'AI_OPENAI_BASE_URL must use https (http is allowed only for a loopback test stub).'),
   // Default model — doc 12 "Model/provider selection should be
   // configurable through the AI Gateway", never hard-coded in an adapter.
   AI_MODEL: z.string().min(1).default('gpt-5.6-luna'),
@@ -149,6 +170,13 @@ export const envSchema = z.object({
   // already has erased identifiers. Do NOT rotate: stored HMACs can't be re-keyed, so a new value makes ingestion
   // for those workspaces fail closed. e.g. `openssl rand -hex 32`, distinct per environment.
   ERASURE_HMAC_SECRET: z.string().min(32).optional(),
+
+  // Read only to refuse it: the OpenAI SDK merges this env var into every request AFTER the auth header, so with BYOK
+  // on it could replace a merchant's key with another (e.g. the platform's) or attach an organisation/project.
+  OPENAI_CUSTOM_HEADERS: z.string().optional(),
+}).refine((env) => !(env.BRAYN_BYOK_ENABLED === 'true' && env.OPENAI_CUSTOM_HEADERS !== undefined), {
+  message: 'OPENAI_CUSTOM_HEADERS must not be set while BRAYN_BYOK_ENABLED=true (it can override workspace API keys).',
+  path: ['OPENAI_CUSTOM_HEADERS'],
 });
 
 export type Env = z.infer<typeof envSchema>;

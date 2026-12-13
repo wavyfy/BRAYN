@@ -37,4 +37,27 @@ describe('DashboardService', () => {
       expect(customerIntelligenceService.getWorkspaceSummary).toHaveBeenCalledWith('ws_1');
     });
   });
+
+  describe('getWorkspaceAnalytics()', () => {
+    it('returns aggregate counts and withholds the currency-less monetary total', async () => {
+      const service = new DashboardService(
+        { getWorkspaceSummary: vi.fn(async () => ({ customersCount: 5, ordersCount: 12, totalSpent: '450.00' })) } as unknown as CustomerIntelligenceService,
+        { countOpenByWorkspace: vi.fn(async () => ({ total: 1, byPriority: { critical: 0, high: 1, medium: 0, low: 0 } })) } as unknown as RevenueOpportunityService,
+        { countActiveByWorkspace: vi.fn(async () => 2) } as unknown as RecommendationService,
+        {
+          listByWorkspace: vi.fn(async () => [
+            { provider: 'shopify', status: 'connected', credentials: 'secret' },
+            { provider: 'woocommerce', status: 'disconnected', credentials: 'secret' },
+          ]),
+        } as unknown as IntegrationService,
+      );
+
+      const result = await service.getWorkspaceAnalytics('ws_1');
+
+      expect(result).toMatchObject({ customersCount: 5, ordersCount: 12, activeRecommendationsCount: 2, connectedIntegrations: ['shopify'] });
+      expect(result.currency).toMatchObject({ recorded: false, monetaryTotals: 'withheld' });
+      expect(JSON.stringify(result)).not.toContain('450');
+      expect(JSON.stringify(result)).not.toContain('secret');
+    });
+  });
 });
