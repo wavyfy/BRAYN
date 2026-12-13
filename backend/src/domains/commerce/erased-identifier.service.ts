@@ -1,15 +1,15 @@
 import { createHmac } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, ne, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import type { Env } from '../../config/env.schema';
 import { ServiceUnavailableError } from '../../common/errors/app-error';
+import { lockWithin, MERCHANT_ERASURE_LOCK_WAIT_MS, WRITER_LOCK_WAIT_MS } from '../../database/lock-wait';
 import {
   erasedCustomerIdentifiers,
   type ErasedIdentifierKind,
 } from '../../database/schema/erased-customer-identifiers';
-import { lockWithin, MERCHANT_ERASURE_LOCK_WAIT_MS, WRITER_LOCK_WAIT_MS } from '../../database/lock-wait';
 
 /** One identifier of an erased customer, before hashing. `value` is already normalized (see the builders below). */
 export interface ErasedIdentifier {
@@ -59,6 +59,11 @@ const keyOf = (identifier: ErasedIdentifier) => `${identifier.kind}${SEP}${ident
  * Fail closed: identifiers can only be hashed with `ERASURE_HMAC_SECRET`. If a workspace has block-list rows but the
  * secret is missing, or the rows were written under a different secret (`keyId`), `findBlocked` throws instead of
  * letting an erased person back in — the write retries / dead-letters until the configuration is fixed.
+ *
+ * Key custody: ERASURE_HMAC_SECRET must be identical on every backend that writes (a different value fails closed as
+ * above), kept outside Neon (a database restore must not take the key with it), and NEVER rotated: there is no
+ * re-keying — `record` would add rows under the new key and `findBlocked` would then refuse every write in that
+ * workspace. Rotation needs a designed migration (re-derive every HMAC from plaintext, which is not retained).
  */
 @Injectable()
 export class ErasedIdentifierService {
@@ -93,6 +98,17 @@ export class ErasedIdentifierService {
       return 0;
     }
     const keyId = fingerprint(secret);
+    // Never mix key ids inside one workspace: findBlocked would then refuse every write there. Fail before inserting.
+    const [mixed] = await tx
+      .select({ keyId: erasedCustomerIdentifiers.keyId })
+      .from(erasedCustomerIdentifiers)
+      .where(and(eq(erasedCustomerIdentifiers.workspaceId, workspaceId), ne(erasedCustomerIdentifiers.keyId, keyId)))
+      .limit(1);
+    if (mixed) {
+      throw new ServiceUnavailableError(
+        'Erased-customer identifiers in this workspace were written under a different ERASURE_HMAC_SECRET — refusing to add rows under another key.',
+      );
+    }
     await tx
       .insert(erasedCustomerIdentifiers)
       .values(

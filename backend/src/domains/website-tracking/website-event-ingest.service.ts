@@ -8,6 +8,7 @@ import { websiteVisitors } from '../../database/schema/website-visitors';
 import { websiteSessions } from '../../database/schema/website-sessions';
 import { websiteEvents } from '../../database/schema/website-events';
 import { ConflictError, RateLimitError, UnauthenticatedError, UnauthorizedError, ValidationError } from '../../common/errors/app-error';
+import { WEBSITE_LOCK_WAIT_MS } from '../../database/lock-wait';
 import { IdempotencyService, INGEST_IDEMPOTENCY_LEASE_MS } from '../../common/idempotency/idempotency.service';
 import { sanitizePixelPayload } from './pixel-payload';
 import { RedisService } from '../../common/rate-limit/redis.service';
@@ -18,7 +19,6 @@ import { IdentityResolutionService } from '../identity-resolution/identity-resol
 import type { IngestWebsiteEventInput } from './dto/ingest-website-event.schema';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import { ErasedIdentifierService, emailIdentifier } from '../commerce/erased-identifier.service';
-import { WEBSITE_LOCK_WAIT_MS } from '../../database/lock-wait';
 
 /** `paused`: the workspace tracks through the Shopify app pixel, so the manual snippet's events are ignored (not an error). */
 export type WebsiteEventIngestResult = { status: 'accepted' } | { status: 'duplicate' } | { status: 'paused' };

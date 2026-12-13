@@ -1,11 +1,17 @@
 import { createHmac, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+
+// customers/redact fails closed without the erasure key (it writes tombstones), so the compliance paths need one.
+vi.hoisted(() => {
+  process.env.ERASURE_HMAC_SECRET ??= 'shopify-compliance-db-spec-secret-0123456789abcdef';
+});
 import { Test, type TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { AppModule } from '../../../../app.module';
 import { DatabaseService } from '../../../../database/database.service';
 import { workspaces } from '../../../../database/schema/workspaces';
+import { erasedCustomerIdentifiers } from '../../../../database/schema/erased-customer-identifiers';
 import { integrations } from '../../../../database/schema/integrations';
 import { integrationImportRuns } from '../../../../database/schema/integration-import-runs';
 import { commerceCustomers } from '../../../../database/schema/commerce-customers';
@@ -78,6 +84,8 @@ describe('Shopify store ownership (real DB)', { timeout: 60_000 }, () => {
 
   afterAll(async () => {
     if (db?.isConfigured() && workspaceIds.length > 0) {
+      // customers/redact now writes erased-identifier rows (FK to workspaces).
+      await db.client.delete(erasedCustomerIdentifiers).where(inArray(erasedCustomerIdentifiers.workspaceId, workspaceIds));
       await db.client
         .delete(customerDataRequests)
         .where(inArray(customerDataRequests.workspaceId, workspaceIds));

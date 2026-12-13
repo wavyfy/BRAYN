@@ -7,6 +7,8 @@ import type { Env } from '../config/env.schema';
 // Side effect: every drizzle query error reaching application code is the sanitized driver error (no SQL/params).
 import './safe-db-error';
 
+export const POOL_CONNECTION_TIMEOUT_MS = 5_000;
+
 /**
  * Thin wrapper around the Drizzle/node-postgres connection. Lazily
  * connects on first real use rather than at app boot, so the rest of the
@@ -86,7 +88,8 @@ export class DatabaseService implements OnModuleDestroy {
     }
 
     if (!this.pool || !this.db) {
-      this.pool = new Pool({ connectionString });
+      // 5s matches the lock-wait budgets (lock-wait.ts): an exhausted pool fails the request fast instead of hanging it forever.
+      this.pool = new Pool({ connectionString, connectionTimeoutMillis: POOL_CONNECTION_TIMEOUT_MS });
       // An idle client dropped by the server emits 'error' on the pool; unhandled, it would crash the process.
       this.pool.on('error', () => this.logger.warn('Idle database client error; the pool will replace it.'));
       this.db = drizzle(this.pool);

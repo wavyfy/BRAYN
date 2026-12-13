@@ -81,6 +81,24 @@ describe('ErasedIdentifierService (real DB)', { timeout: 60_000 }, () => {
     await expect(db.transaction((tx) => withSecret('b'.repeat(64)).findBlocked(tx, wsA, ids))).rejects.toThrow(/different ERASURE_HMAC_SECRET/);
   });
 
+  it('never mixes key ids in an existing workspace: record under another secret is refused and adds nothing', async () => {
+    const mixed = randomUUID();
+    await db.client.insert(workspaces).values({ id: mixed, name: 'Erased Identifier Mixed Key' });
+    try {
+      await db.transaction((tx) => withSecret(SECRET).record(tx, mixed, [emailIdentifier('one@example.com')!]));
+      await expect(db.transaction((tx) => withSecret('b'.repeat(64)).record(tx, mixed, [emailIdentifier('two@example.com')!]))).rejects.toBeInstanceOf(ServiceUnavailableError);
+      const rows = await db.client.select().from(erasedCustomerIdentifiers).where(eq(erasedCustomerIdentifiers.workspaceId, mixed));
+      expect(rows).toHaveLength(1);
+      expect(new Set(rows.map((row) => row.keyId)).size).toBe(1);
+      // The same secret still works, and another workspace may use another secret on its own.
+      await db.transaction((tx) => withSecret(SECRET).record(tx, mixed, [emailIdentifier('three@example.com')!]));
+      await db.transaction((tx) => withSecret('b'.repeat(64)).record(tx, wsB, [emailIdentifier('other@example.com')!]));
+    } finally {
+      await db.client.delete(erasedCustomerIdentifiers).where(inArray(erasedCustomerIdentifiers.workspaceId, [mixed, wsB]));
+      await db.client.delete(workspaces).where(eq(workspaces.id, mixed));
+    }
+  });
+
   it('erasure refuses to run without a secret (503)', async () => {
     expect(() => withSecret(undefined).requireConfigured()).toThrow(ServiceUnavailableError);
     await expect(db.transaction((tx) => withSecret(undefined).record(tx, wsB, [emailIdentifier('y@example.com')!]))).rejects.toBeInstanceOf(ServiceUnavailableError);

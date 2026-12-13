@@ -7,6 +7,7 @@ import { DatabaseService } from '../../database/database.service';
 import { integrations } from '../../database/schema/integrations';
 import { integrationWebhookEvents } from '../../database/schema/integration-webhook-events';
 import { withRetry } from '../../common/async/retry';
+import { LockBusyError } from '../../database/lock-wait';
 import { createEvent, type DomainEvent } from '../../common/events/domain-event';
 import { EventBus } from '../../common/events/event-bus.service';
 import { StructuredLoggerService } from '../../common/logging/structured-logger.service';
@@ -20,7 +21,6 @@ import { isWebhookResourceEvent, type WebhookResourceEvent } from './provider-ad
 import type { IntegrationProvider } from './dto/connect-integration.schema';
 import { upsertGuestCustomers } from './guest-customers';
 import { CheckoutSessionService } from './checkout-session.service';
-import { LockBusyError } from '../../database/lock-wait';
 
 /** Claims (processing attempts) before a delivery is dead-lettered. */
 export const WEBHOOK_MAX_ATTEMPTS = 5;
