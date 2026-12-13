@@ -418,8 +418,15 @@
     {
       "idx": 59,
       "version": "7",
-      "when": 1797103243809,
-      "tag": "0059_workspace_ai_credentials",
+      "when": 1797137063929,
+      "tag": "0059_knowledge_documents",
+      "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1797179634662,
+      "tag": "0060_workspace_ai_credentials",
       "breakpoints": true
     }
   ]
