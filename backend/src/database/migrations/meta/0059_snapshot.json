@@ -1,5 +1,5 @@
 {
-  "id": "97e270e4-cf2f-4f28-936c-ac8fde88c622",
+  "id": "4e8343af-2ffb-4409-acc8-eb984804628b",
   "prevId": "8bed4ea8-ba37-4899-a120-538414d8799f",
   "version": "7",
   "dialect": "postgresql",
@@ -259,7 +259,7 @@
           "name": "canonical_customer_id",
           "type": "uuid",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "trigger_event_id": {
           "name": "trigger_event_id",
@@ -4951,25 +4951,13 @@
           "name": "opportunity_id",
           "type": "uuid",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "canonical_customer_id": {
           "name": "canonical_customer_id",
           "type": "uuid",
           "primaryKey": false,
-          "notNull": false
-        },
-        "automation_id": {
-          "name": "automation_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "checkout_session_id": {
-          "name": "checkout_session_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
         "created_at": {
           "name": "created_at",
@@ -4998,27 +4986,6 @@
             },
             {
               "expression": "opportunity_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "internal_notifications_checkout_automation_unique": {
-          "name": "internal_notifications_checkout_automation_unique",
-          "columns": [
-            {
-              "expression": "checkout_session_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "automation_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -5077,13 +5044,119 @@
           ],
           "onDelete": "no action",
           "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.merchant_knowledge_chunks": {
+      "name": "merchant_knowledge_chunks",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
         },
-        "internal_notifications_automation_id_automation_definitions_id_fk": {
-          "name": "internal_notifications_automation_id_automation_definitions_id_fk",
-          "tableFrom": "internal_notifications",
-          "tableTo": "automation_definitions",
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "document_id": {
+          "name": "document_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ordinal": {
+          "name": "ordinal",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "content": {
+          "name": "content",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "search_vector": {
+          "name": "search_vector",
+          "type": "tsvector",
+          "primaryKey": false,
+          "notNull": false,
+          "generated": {
+            "as": "to_tsvector('simple', content)",
+            "type": "stored"
+          }
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "merchant_knowledge_chunks_workspace_idx": {
+          "name": "merchant_knowledge_chunks_workspace_idx",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "document_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "merchant_knowledge_chunks_search_idx": {
+          "name": "merchant_knowledge_chunks_search_idx",
+          "columns": [
+            {
+              "expression": "search_vector",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "gin",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "merchant_knowledge_chunks_workspace_id_workspaces_id_fk": {
+          "name": "merchant_knowledge_chunks_workspace_id_workspaces_id_fk",
+          "tableFrom": "merchant_knowledge_chunks",
+          "tableTo": "workspaces",
           "columnsFrom": [
-            "automation_id"
+            "workspace_id"
           ],
           "columnsTo": [
             "id"
@@ -5091,12 +5164,12 @@
           "onDelete": "no action",
           "onUpdate": "no action"
         },
-        "internal_notifications_checkout_session_id_checkout_sessions_id_fk": {
-          "name": "internal_notifications_checkout_session_id_checkout_sessions_id_fk",
-          "tableFrom": "internal_notifications",
-          "tableTo": "checkout_sessions",
+        "merchant_knowledge_chunks_document_id_merchant_knowledge_documents_id_fk": {
+          "name": "merchant_knowledge_chunks_document_id_merchant_knowledge_documents_id_fk",
+          "tableFrom": "merchant_knowledge_chunks",
+          "tableTo": "merchant_knowledge_documents",
           "columnsFrom": [
-            "checkout_session_id"
+            "document_id"
           ],
           "columnsTo": [
             "id"
@@ -5108,12 +5181,143 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {
-        "internal_notifications_source_check": {
-          "name": "internal_notifications_source_check",
-          "value": "(\n      \"internal_notifications\".\"opportunity_id\" is not null and \"internal_notifications\".\"canonical_customer_id\" is not null\n      and \"internal_notifications\".\"checkout_session_id\" is null and \"internal_notifications\".\"automation_id\" is null\n    ) or (\n      \"internal_notifications\".\"checkout_session_id\" is not null and \"internal_notifications\".\"automation_id\" is not null\n      and \"internal_notifications\".\"opportunity_id\" is null and \"internal_notifications\".\"canonical_customer_id\" is null\n    )"
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.merchant_knowledge_documents": {
+      "name": "merchant_knowledge_documents",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "title": {
+          "name": "title",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "file_name": {
+          "name": "file_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "file_type": {
+          "name": "file_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "size_bytes": {
+          "name": "size_bytes",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sha256": {
+          "name": "sha256",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "failure_reason": {
+          "name": "failure_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "character_count": {
+          "name": "character_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "chunk_count": {
+          "name": "chunk_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "uploaded_by_user_id": {
+          "name": "uploaded_by_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
         }
       },
+      "indexes": {
+        "merchant_knowledge_documents_workspace_sha_uq": {
+          "name": "merchant_knowledge_documents_workspace_sha_uq",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "sha256",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "merchant_knowledge_documents_workspace_id_workspaces_id_fk": {
+          "name": "merchant_knowledge_documents_workspace_id_workspaces_id_fk",
+          "tableFrom": "merchant_knowledge_documents",
+          "tableTo": "workspaces",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.merchant_knowledge_entries": {

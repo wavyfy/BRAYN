@@ -171,13 +171,14 @@ export type AgentToolExecutor = (call: AiToolCall) => Promise<string>;
  */
 export async function runAgentTurn(
   aiGateway: AiGatewayService,
+  workspaceId: string,
   initialMessages: AiMessage[],
   tools: AiToolDefinition[],
   capability: string,
   toolExecutors: Record<string, AgentToolExecutor> = {},
 ): Promise<AgentResult> {
   const messages = [...initialMessages];
-  let result = await aiGateway.generate({ messages, capability, tools });
+  let result = await aiGateway.generate({ workspaceId, messages, capability, tools });
 
   let iterations = 0;
   while (result.toolCalls && result.toolCalls.length > 0 && iterations < MAX_AGENT_TOOL_ITERATIONS) {
@@ -195,7 +196,7 @@ export async function runAgentTurn(
       messages.push({ role: 'tool', content: output, toolCallId: call.id });
     }
 
-    result = await aiGateway.generate({ messages, capability, tools });
+    result = await aiGateway.generate({ workspaceId, messages, capability, tools });
   }
 
   if (result.toolCalls && result.toolCalls.length > 0) {

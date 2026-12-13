@@ -2,6 +2,10 @@ import { Module } from '@nestjs/common';
 import { AI_PROVIDER } from './ai-provider.interface';
 import { AiGatewayService } from './ai-gateway.service';
 import { OpenAiAdapter } from './providers/openai/openai.adapter';
+import { WorkspaceModule } from '../workspace/workspace.module';
+import { WorkspaceAiCredentialController } from './workspace-ai-credential.controller';
+import { WorkspaceAiCredentialService } from './workspace-ai-credential.service';
+import { WorkspaceAiUsageService } from './workspace-ai-usage.service';
 
 /**
  * Owns: AI Gateway, model/provider abstraction, agent orchestration, tool
@@ -15,7 +19,9 @@ import { OpenAiAdapter } from './providers/openai/openai.adapter';
  * "14. BRAYN AI Agents, Tools & Execution" land in later parts.
  */
 @Module({
-  providers: [AiGatewayService, { provide: AI_PROVIDER, useClass: OpenAiAdapter }],
-  exports: [AiGatewayService],
+  imports: [WorkspaceModule],
+  controllers: [WorkspaceAiCredentialController],
+  providers: [AiGatewayService, WorkspaceAiCredentialService, WorkspaceAiUsageService, { provide: AI_PROVIDER, useClass: OpenAiAdapter }],
+  exports: [AiGatewayService, WorkspaceAiCredentialService],
 })
 export class AiModule {}

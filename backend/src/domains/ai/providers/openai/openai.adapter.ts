@@ -1,12 +1,29 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import OpenAI, { APIConnectionError, APIConnectionTimeoutError, InternalServerError, RateLimitError } from 'openai';
+import OpenAI, {
+  APIConnectionError,
+  APIConnectionTimeoutError,
+  AuthenticationError,
+  InternalServerError,
+  NotFoundError,
+  PermissionDeniedError,
+  RateLimitError,
+} from 'openai';
 import type { Responses } from 'openai/resources/responses/responses';
 import { ProviderError } from '../../../../common/errors/app-error';
 import { withRetry } from '../../../../common/async/retry';
 import { StructuredLoggerService } from '../../../../common/logging/structured-logger.service';
-import type { AiGenerateRequest, AiGenerateResult, AiMessage, AiProvider, AiToolDefinition } from '../../ai-provider.interface';
 import type { Env } from '../../../../config/env.schema';
+import {
+  AiProviderFailure,
+  type AiCredential,
+  type AiFailureKind,
+  type AiGenerateRequest,
+  type AiGenerateResult,
+  type AiMessage,
+  type AiProvider,
+  type AiToolDefinition,
+} from '../../ai-provider.interface';
 
 /**
  * Each individual call is still a single bounded request-response round
@@ -86,6 +103,15 @@ function toResponsesInput(messages: AiMessage[]): Responses.ResponseInputItem[] 
   return items;
 }
 
+/** OpenAI error → provider-neutral class. Expired and revoked keys are 401s, so they classify as invalid_key. */
+export function classifyOpenAiError(error: unknown): AiFailureKind {
+  if (error instanceof AuthenticationError) return 'invalid_key';
+  if (error instanceof PermissionDeniedError) return 'permission_denied';
+  if (isQuotaExhausted(error)) return 'quota_exceeded';
+  if (error instanceof NotFoundError) return 'model_unavailable';
+  return 'unavailable';
+}
+
 function isFunctionCall(item: Responses.ResponseOutputItem): item is Responses.ResponseFunctionToolCall {
   return item.type === 'function_call';
 }
@@ -97,9 +123,14 @@ function isFunctionCall(item: Responses.ResponseOutputItem): item is Responses.R
  * retrying an invalid/rejected request wastes attempts on a failure that
  * will never succeed.
  */
+function isQuotaExhausted(error: unknown): boolean {
+  return error instanceof RateLimitError && error.code === 'insufficient_quota';
+}
+
 function isTransientOpenAiError(error: unknown): boolean {
   return (
-    error instanceof RateLimitError ||
+    // An exhausted account (insufficient_quota) is a 429 too, but retrying cannot succeed.
+    (error instanceof RateLimitError && !isQuotaExhausted(error)) ||
     error instanceof InternalServerError ||
     error instanceof APIConnectionError ||
     error instanceof APIConnectionTimeoutError
@@ -118,9 +149,8 @@ function isTransientOpenAiError(error: unknown): boolean {
  * supported but is the legacy path. `EasyInputMessage`'s
  * `{role, content}` shape is a structural match for `AiMessage`.
  *
- * Same fail-closed convention as ShopifyAdapter: an absent OPENAI_API_KEY
- * doesn't throw at construction (most test runs don't set it) — only
- * `generate()` throws, and only if actually called. `maxRetries: 0` on
+ * BYOK: no key is held by this singleton — every call receives the calling workspace's decrypted credential
+ * from AiGatewayService and builds a short-lived client for it. `maxRetries: 0` on
  * the client disables the SDK's own built-in retry so BRAYN's
  * `withRetry` (doc 18 Reliability) is the single retry authority —
  * layering both would let one call retry up to 3×3 times with
@@ -130,42 +160,61 @@ function isTransientOpenAiError(error: unknown): boolean {
 export class OpenAiAdapter implements AiProvider {
   readonly name = 'openai' as const;
 
-  private readonly client: OpenAI | undefined;
-  private readonly defaultModel: string;
-
   constructor(
-    private readonly config: ConfigService<Env, true>,
     private readonly logger: StructuredLoggerService,
-  ) {
-    const apiKey = this.config.get('OPENAI_API_KEY', { infer: true });
-    this.client = apiKey ? new OpenAI({ apiKey, timeout: REQUEST_TIMEOUT_MS, maxRetries: 0 }) : undefined;
-    // Model selection is configuration-driven (doc 12) — never a literal in this class.
-    this.defaultModel = this.config.get('AI_MODEL', { infer: true });
+    private readonly config: ConfigService<Env, true>,
+  ) {}
+
+  /**
+   * A client per call: the key belongs to one workspace and is never cached on this shared singleton. Every option the
+   * SDK would otherwise default from the process environment is set explicitly, so OPENAI_BASE_URL, OPENAI_ORG_ID,
+   * OPENAI_PROJECT_ID, OPENAI_ADMIN_KEY or OPENAI_LOG on a deployment can never redirect a merchant key, attach the
+   * platform's organisation/project to it, or log request details.
+   */
+  private client(credential: AiCredential): OpenAI {
+    return new OpenAI({
+      apiKey: credential.apiKey,
+      baseURL: this.config.get('AI_OPENAI_BASE_URL', { infer: true }),
+      organization: null,
+      project: null,
+      adminAPIKey: null,
+      webhookSecret: null,
+      logLevel: 'off',
+      timeout: REQUEST_TIMEOUT_MS,
+      maxRetries: 0,
+    });
   }
 
-  async generate(request: AiGenerateRequest): Promise<AiGenerateResult> {
-    if (!this.client) {
-      throw new ProviderError('OpenAI is not configured.');
-    }
-    const client = this.client;
+  private fail(error: unknown, operation: string): never {
+    const kind = error instanceof AiProviderFailure ? error.kind : classifyOpenAiError(error);
+    // Error class and failure kind only — never the provider message (it can echo a masked key) or the request body.
+    this.logger.event('error', `OpenAI ${operation} failed`, 'OpenAiAdapter', {
+      errorType: error instanceof Error ? error.constructor.name : typeof error,
+      failureKind: kind,
+    });
+    throw new AiProviderFailure(kind);
+  }
 
-    const model = request.model ?? this.defaultModel;
+  async verify(credential: AiCredential): Promise<void> {
+    try {
+      await this.client(credential).models.retrieve(credential.model);
+    } catch (error) {
+      this.fail(error, 'credential check');
+    }
+  }
+
+  async generate(request: AiGenerateRequest, credential: AiCredential): Promise<AiGenerateResult> {
+    const client = this.client(credential);
     const tools = toResponsesTools(request.tools);
     const braynToolName = providerToolNameMap(request.tools);
 
     const response = await withRetry(
-      () => client.responses.create({ model, input: toResponsesInput(request.messages), ...(tools ? { tools } : {}) }),
+      () => client.responses.create({ model: credential.model, input: toResponsesInput(request.messages), ...(tools ? { tools } : {}) }),
       { shouldRetry: isTransientOpenAiError },
-    ).catch((error: unknown) => {
-      // errorType only — never the request/response body, which may carry prompt content (doc 18 Logging).
-      this.logger.event('error', 'OpenAI request failed', 'OpenAiAdapter', {
-        errorType: error instanceof Error ? error.constructor.name : typeof error,
-      });
-      throw new ProviderError(`OpenAI request failed: ${error instanceof Error ? error.message : String(error)}`);
-    });
+    ).catch((error: unknown) => this.fail(error, 'request'));
 
     if (response.error) {
-      throw new ProviderError(`OpenAI returned an error: ${response.error.message}`);
+      this.fail(new AiProviderFailure('unavailable'), 'request');
     }
 
     const functionCalls = (response.output ?? []).filter(isFunctionCall);
