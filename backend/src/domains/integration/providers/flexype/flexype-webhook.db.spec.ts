@@ -71,8 +71,8 @@ describe('FlexyPe webhook intake (real DB)', { timeout: 90_000 }, () => {
     ingest = moduleRef.get(WebhookIngestService);
     processor = moduleRef.get(WebhookEventProcessorService);
     const bus = moduleRef.get(EventBus);
-    const emit = bus.emit.bind(bus);
-    vi.spyOn(bus, 'emit').mockImplementation((event: DomainEvent) => {
+    const emit = bus.emitAsync.bind(bus);
+    vi.spyOn(bus, 'emitAsync').mockImplementation((event: DomainEvent) => {
       if (event.type === 'checkout.abandoned')
         emitted.push(event as DomainEvent<CheckoutAbandonedPayload>);
       return emit(event);

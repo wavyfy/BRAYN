@@ -265,7 +265,8 @@ export class AutomationService {
     }
   }
 
-  @OnEvent('checkout.abandoned')
+  // suppressErrors off: a failure must reach the webhook processor so the delivery is retried (see its checkout case).
+  @OnEvent('checkout.abandoned', { suppressErrors: false })
   async handleCheckoutAbandoned(event: DomainEvent<CheckoutAbandonedPayload>): Promise<void> {
     if (!event.workspaceId) return;
     const workspaceId = event.workspaceId;
@@ -279,16 +280,19 @@ export class AutomationService {
       eq(automationDefinitions.enabled, true),
     ));
 
+    let failure: unknown;
     for (const definition of definitions) {
       try {
         await this.runOne(workspaceId, null, definition, event.id, true, '', { checkoutSessionId: checkoutId, automationId: definition.id });
       } catch (error) {
+        failure ??= error;
         this.logger.event('error', `Automation ${definition.id} run threw unexpectedly`, 'AutomationService', {
           automationId: definition.id,
           error: errorMessage(error),
         });
       }
     }
+    if (failure) throw failure; // after every definition had its turn
   }
 
   /** Shared skip/execute/record mechanics; each listener supplies its own trigger input and condition match. */

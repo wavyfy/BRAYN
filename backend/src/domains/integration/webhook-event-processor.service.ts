@@ -363,11 +363,10 @@ export class WebhookEventProcessorService implements OnModuleDestroy {
           throw new Error(`Checkout signals are not supported for provider "${provider}".`);
         }
         const recorded = await this.checkoutSessionService.record(workspaceId, integrationId, provider, payload.data);
-        if (!recorded.created) {
-          break; // Same provider session already recorded — nothing new happened.
-        }
+        // Emitted and awaited even when the session is already recorded: a delivery is only marked processed once its
+        // listeners succeeded, so a transient failure retries. Listeners are idempotent per checkout.
         // doc21 normalized integration event — no personal data; a customer id only when linked to an existing customer.
-        this.eventBus.emit(
+        await this.eventBus.emitAsync(
           createEvent<CheckoutAbandonedPayload>({
             type: 'checkout.abandoned',
             workspaceId,
