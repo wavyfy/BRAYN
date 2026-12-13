@@ -5,6 +5,7 @@ import { IdentityResolutionModule } from '../identity-resolution/identity-resolu
 import { WebsiteEventController } from './website-event.controller';
 import { WebsiteEventIngestService } from './website-event-ingest.service';
 import { WebsiteTrackingKeyController } from './website-tracking-key.controller';
+import { WebsiteTrackingPixelController } from './website-tracking-pixel.controller';
 import { WebsiteTrackingKeyService } from './website-tracking-key.service';
 import { RedisService } from '../../common/rate-limit/redis.service';
 import { CommerceModule } from '../commerce/commerce.module';
@@ -26,7 +27,7 @@ import { CommerceModule } from '../commerce/commerce.module';
  */
 @Module({
   imports: [WorkspaceModule, IntegrationModule, IdentityResolutionModule, CommerceModule],
-  controllers: [WebsiteEventController, WebsiteTrackingKeyController],
+  controllers: [WebsiteEventController, WebsiteTrackingKeyController, WebsiteTrackingPixelController],
   // RedisService is a root-module provider (not exported by any module); its client is lazy and stateless, so a second instance here is harmless.
   providers: [WebsiteEventIngestService, WebsiteTrackingKeyService, RedisService],
 })

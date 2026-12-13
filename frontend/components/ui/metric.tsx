@@ -1,21 +1,7 @@
-import { Fragment, type ReactNode } from 'react';
+import { type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 
-/** One figure in a MetricStrip: small label, large tabular value, optional context. The value and hint wrap rather than truncate: a clipped amount would silently hide digits. */
-/** A long figure drops a size and may only wrap after a thousands comma, so its digits are never split mid-group. `<wbr>` adds no text, so the value still reads and copies exactly. */
-function breakAfterCommas(value: string): ReactNode {
-  return value.split(',').map((part, index, parts) => (
-    <Fragment key={index}>
-      {part}
-      {index < parts.length - 1 && (
-        <>
-          ,<wbr />
-        </>
-      )}
-    </Fragment>
-  ));
-}
-
+/** One figure in a MetricStrip: small label, large tabular value, optional context. A string value never wraps mid-figure: the cell grows to fit it and scrolls only if wider than the whole row, so no digit is clipped or split. */
 export function Metric({
   label,
   value,
@@ -32,15 +18,16 @@ export function Metric({
 }) {
   const long = compact || (typeof value === 'string' && value.length > 11);
   return (
-    <div className={cn('min-w-0 px-5 py-4', className)}>
+    <div className={cn('px-5 py-4', className)}>
       <dt className="text-[11px] font-medium uppercase leading-4 tracking-[0.06em] text-muted-foreground [overflow-wrap:anywhere]">{label}</dt>
       <dd
         className={cn(
-          'mt-1.5 font-semibold tracking-[-0.02em] tabular-nums text-foreground [overflow-wrap:anywhere]',
+          'mt-1.5 font-semibold tracking-[-0.02em] tabular-nums text-foreground',
+          typeof value === 'string' ? 'overflow-x-auto whitespace-nowrap' : '[overflow-wrap:anywhere]',
           long ? 'text-lg leading-6' : 'text-[26px] leading-8',
         )}
       >
-        {typeof value === 'string' ? breakAfterCommas(value) : value}
+        {value}
       </dd>
       {hint && <dd className="mt-1 text-xs leading-4 text-muted-foreground">{hint}</dd>}
     </div>
@@ -52,8 +39,8 @@ export function MetricStrip({ children, className }: { children: ReactNode; clas
   return (
     <dl
       className={cn(
-        'grid grid-cols-2 overflow-hidden rounded-xl border border-border bg-surface shadow-panel sm:grid-cols-3 lg:auto-cols-fr lg:grid-flow-col lg:grid-cols-none',
-        '[&>*]:border-border max-lg:[&>*]:border-b lg:[&>*:not(:first-child)]:border-l',
+        'flex flex-wrap gap-px overflow-hidden rounded-xl border border-border bg-border shadow-panel',
+        '[&>*]:max-w-full [&>*]:flex-[1_1_150px] [&>*]:bg-surface',
         className,
       )}
     >

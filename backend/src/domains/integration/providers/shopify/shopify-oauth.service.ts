@@ -19,10 +19,13 @@ import {
   ShopifyAdapter,
 } from './shopify.adapter';
 import type { ShopifyConnectionCheckDiagnostic } from './shopify.adapter';
+import { ShopifyPixelService } from './shopify-pixel.service';
 import type { Env } from '../../../../config/env.schema';
 
 /** Exactly what ShopifyAdapter's fetchCustomers/fetchProducts/fetchOrders read (doc 20 — request only what's used). */
 const SHOPIFY_OAUTH_SCOPES = ['read_customers', 'read_orders', 'read_products'].join(',');
+// Requested only when SHOPIFY_WEB_PIXEL_ENABLED, so flag-off deployments ask merchants for nothing new.
+const SHOPIFY_PIXEL_SCOPES = ['write_pixels', 'read_customer_events'].join(',');
 
 /** `state` round-trips through the merchant's browser and Shopify — 10 minutes is generous for a consent screen, tight enough to bound replay. */
 const STATE_MAX_AGE_MS = 10 * 60 * 1000;
@@ -102,6 +105,7 @@ export class ShopifyOAuthService {
     private readonly integrationService: IntegrationService,
     private readonly shopifyAdapter: ShopifyAdapter,
     private readonly logger: StructuredLoggerService,
+    private readonly shopifyPixel: ShopifyPixelService,
   ) {}
 
   buildAuthorizeUrl(workspaceId: string, shopDomain: string): AuthorizeUrlResult {
@@ -120,7 +124,7 @@ export class ShopifyOAuthService {
 
     const url = new URL(`https://${shopDomain}/admin/oauth/authorize`);
     url.searchParams.set('client_id', clientId);
-    url.searchParams.set('scope', SHOPIFY_OAUTH_SCOPES);
+    url.searchParams.set('scope', this.shopifyPixel.isEnabled() ? `${SHOPIFY_OAUTH_SCOPES},${SHOPIFY_PIXEL_SCOPES}` : SHOPIFY_OAUTH_SCOPES);
     url.searchParams.set('redirect_uri', this.callbackUrl());
     url.searchParams.set('state', state);
     return { authorizeUrl: url.toString(), cookieValue: boundSecret, cookieMaxAgeSeconds: STATE_COOKIE_MAX_AGE_SECONDS };
@@ -358,6 +362,9 @@ export class ShopifyOAuthService {
     if (!(await this.ensureWebhookSubscriptions(state.workspaceId, credentials))) {
       return `${integrationsUrl}?shopify=error&reason=webhook_registration_failed`;
     }
+
+    // First install of a merchant with no manual snippet: tracking arrives with the app (never throws, flag-gated).
+    await this.shopifyPixel.autoProvisionAfterInstall(state.workspaceId);
 
     return `${integrationsUrl}?shopify=connected`;
   }

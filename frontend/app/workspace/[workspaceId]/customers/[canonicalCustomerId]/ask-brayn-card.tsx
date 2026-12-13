@@ -1,7 +1,8 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import { askMerchantBusinessAnalyst } from '@/app/actions';
+import { askMerchantBusinessAnalyst, type AnalystSource } from '@/app/actions';
+import { AnswerSources } from '../../analyst/workspace-analyst-form';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
@@ -60,6 +61,7 @@ export function AskBraynCard({
   const [question, setQuestion] = useState('');
   const [asked, setAsked] = useState<string | null>(null);
   const [answer, setAnswer] = useState<string | null>(null);
+  const [sources, setSources] = useState<AnalystSource[]>([]);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
@@ -82,6 +84,7 @@ export function AskBraynCard({
     try {
       const result = await askMerchantBusinessAnalyst(workspaceId, submitted, canonicalCustomerId);
       setAnswer(result.answer);
+      setSources(result.sources ?? []);
     } catch {
       setError('BRAYN couldn’t answer this question right now. Your question is still in the box — try again in a moment.');
     } finally {
@@ -90,27 +93,25 @@ export function AskBraynCard({
   };
 
   return (
-    <div className="overflow-hidden rounded-xl border border-border bg-surface shadow-panel">
-      <div className="border-b border-border px-4 py-3">
-        <div className="flex flex-wrap items-baseline gap-x-2.5">
-          <h2 id="ask-brayn-heading" className="text-sm font-semibold text-foreground">
+    <div className="bg-surface">
+      <div className="flex items-start justify-between gap-3 bg-accent px-4 py-3 text-accent-foreground">
+        <div className="min-w-0">
+          <h2 id="ask-brayn-heading" className="text-base font-semibold">
             Ask BRAYN
           </h2>
-          <span className="text-[13px] text-muted-foreground">Merchant Business Analyst</span>
+          <p className="text-[13px]">
+            <span>Answering about</span> <span className="font-semibold">{context.customerName}</span>
+          </p>
         </div>
-        <div className="mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-1.5 text-xs">
-          <span className="text-muted-foreground">Answering about</span>
-          <span className="font-medium text-foreground">{context.customerName}</span>
-          <span aria-hidden className="px-1 text-border-strong">|</span>
-          <span className="text-muted-foreground">BRAYN draws on</span>
-          <ul className="contents">
-            {contextItems.map((item) => (
-              <li key={item} className="rounded-md bg-subtle px-1.5 py-0.5 text-foreground/75 ring-1 ring-inset ring-border">
-                {item}
-              </li>
-            ))}
-          </ul>
-        </div>
+        <button
+          type="button"
+          popoverTarget="ask-brayn"
+          popoverTargetAction="hide"
+          aria-label="Close Ask BRAYN"
+          className="-mr-1 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xl leading-none hover:bg-accent-foreground/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-foreground"
+        >
+          ×
+        </button>
       </div>
 
       <div className="px-4 py-4">
@@ -143,8 +144,7 @@ export function AskBraynCard({
               disabled={pending}
               className="resize-none border-0 bg-transparent px-3.5 pt-3 text-[14px] shadow-none hover:border-0 focus-visible:ring-0"
             />
-            <div className="flex items-center justify-between gap-3 px-3 pb-2.5">
-              <p className="text-xs text-muted-foreground">Ctrl/⌘ + Enter to ask</p>
+            <div className="flex justify-end px-3 pb-2.5">
               <Button type="submit" size="sm" loading={pending}>
                 {pending ? 'Analyzing…' : 'Ask BRAYN'}
               </Button>
@@ -153,8 +153,7 @@ export function AskBraynCard({
         </form>
 
         {!asked && (
-          <div className="mt-3 flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 text-xs text-muted-foreground">Try</span>
+          <div className="mt-3 space-y-1.5">
             {EXAMPLE_QUESTIONS.map((example) => (
               <button
                 key={example}
@@ -163,7 +162,7 @@ export function AskBraynCard({
                   setQuestion(example);
                   questionRef.current?.focus();
                 }}
-                className="cursor-pointer rounded-lg border border-border px-2.5 py-1 text-left text-xs text-foreground/75 transition duration-150 hover:border-accent/40 hover:bg-accent-soft hover:text-foreground active:translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus max-md:min-h-11"
+                className="block w-full cursor-pointer rounded-lg bg-subtle px-3 py-2 text-left text-[13px] text-foreground transition duration-150 hover:bg-accent-soft active:translate-y-px focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus max-md:min-h-11"
               >
                 {example}
               </button>
@@ -192,6 +191,7 @@ export function AskBraynCard({
                   {answer && (
                     <>
                       <AnswerMarkdown source={answer} />
+                      <AnswerSources workspaceId={workspaceId} sources={sources} />
                       {CURRENCY_SYMBOL.test(answer) && (
                         <p className="mt-3 text-xs text-muted-foreground">
                           BRAYN doesn’t record a currency for these amounts yet — any currency symbol above is the analyst’s wording.
@@ -204,6 +204,15 @@ export function AskBraynCard({
             </div>
           )}
         </div>
+
+        <details className="mt-3 text-xs text-muted-foreground">
+          <summary className="cursor-pointer select-none font-medium">What BRAYN draws on</summary>
+          <ul className="mt-1.5 list-disc space-y-0.5 pl-4">
+            {contextItems.map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
+        </details>
       </div>
     </div>
   );

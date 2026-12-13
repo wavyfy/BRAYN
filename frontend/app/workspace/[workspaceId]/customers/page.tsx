@@ -8,8 +8,10 @@ import { ApiErrorState } from '@/components/api-error-state';
 import { PageBody, PageHeader } from '@/components/ui/page-header';
 import { Avatar } from '@/components/ui/avatar';
 import { EmptyState } from '@/components/ui/empty-state';
+import { Metric, MetricStrip } from '@/components/ui/metric';
 import { ChevronRightIcon, CustomersIcon, SearchIcon } from '@/components/ui/icons';
 
+type Totals = { customersCount: number; commerce: { ordersCount: number }; openOpportunities: { total: number; byPriority: Record<string, number> } };
 type CustomerListItem = { canonicalCustomerId: string; email: string | null; firstName: string | null; lastName: string | null };
 type CustomerListPage = { customers: CustomerListItem[]; page: number; limit: number; hasMore: boolean };
 
@@ -39,6 +41,16 @@ export default async function CustomersPage(props: {
     throw error;
   }
 
+  // Store-wide totals above the list (the dashboard's own numbers). The list works without them, so a failure only hides the strip.
+  let totals: Totals | undefined;
+  if (!search && result.customers.length > 0) {
+    try {
+      totals = (await apiFetch(`/api/v1/workspaces/${params.workspaceId}/dashboard`)) as Totals | undefined;
+    } catch {
+      totals = undefined;
+    }
+  }
+
   const pageHref = (target: number) => `?${new URLSearchParams({ ...(search ? { search } : {}), page: String(target) }).toString()}`;
 
   return (
@@ -50,6 +62,16 @@ export default async function CustomersPage(props: {
           <p role="status" className="mb-4 rounded-lg bg-success/[0.07] px-3 py-2 text-[13px] text-success ring-1 ring-inset ring-success/20">
             Customer erased. Their records and orders were permanently deleted, and their identifiers are blocked from re-import.
           </p>
+        )}
+        {totals?.openOpportunities && (
+          <div className="mb-5">
+            <MetricStrip>
+              <Metric label="Customers" value={totals.customersCount} />
+              <Metric label="Orders" value={totals.commerce.ordersCount} />
+              <Metric label="Open opportunities" value={totals.openOpportunities.total} />
+              <Metric label="Urgent" value={(totals.openOpportunities.byPriority.critical ?? 0) + (totals.openOpportunities.byPriority.high ?? 0)} hint="Critical or high priority" />
+            </MetricStrip>
+          </div>
         )}
         <div className="overflow-hidden rounded-xl border border-border bg-surface shadow-panel">
           <div className="border-b border-border bg-subtle/40 px-4 py-3">

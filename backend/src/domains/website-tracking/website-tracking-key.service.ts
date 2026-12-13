@@ -76,7 +76,7 @@ export class WebsiteTrackingKeyService {
   }
 
   private async update(workspaceId: string, changes: Record<string, string>): Promise<void> {
-    const existing = (await this.integrationService.getCredentials(workspaceId, 'website_tracking')) ?? {};
-    await this.integrationService.setCredentials(workspaceId, 'website_tracking', { ...existing, ...changes });
+    // Atomic against the pixel service and revocations: a rotation must never be undone by a concurrent writer.
+    await this.integrationService.updateWebsiteTrackingCredentials(workspaceId, (current) => ({ ...current, ...changes }));
   }
 }
