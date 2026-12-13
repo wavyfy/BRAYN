@@ -1,6 +1,7 @@
+import { EventEmitter } from 'node:events';
 import { ConfigModule } from '@nestjs/config';
 import { Test } from '@nestjs/testing';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DatabaseService } from './database.service';
 
 /**
@@ -67,5 +68,82 @@ describe('DatabaseService — configured', () => {
   it('reports isConfigured() as true', async () => {
     const service = await buildService(true);
     expect(service.isConfigured()).toBe(true);
+  });
+});
+
+describe('DatabaseService.transaction — pool client release', () => {
+  /** A fake pool client: `failOn` makes the first query whose text starts with it reject. */
+  function withFakePool(failOn?: string, failWith: Error = new Error('connection terminated')) {
+    const release = vi.fn();
+    const queries: string[] = [];
+    const client = Object.assign(new EventEmitter(), {
+      release,
+      query: vi.fn(async (query: { text?: string } | string) => {
+        const text = typeof query === 'string' ? query : (query.text ?? '');
+        queries.push(text);
+        if (failOn && text.startsWith(failOn)) throw failWith;
+        return { rows: [], rowCount: 0, fields: [] };
+      }),
+    });
+    return { client, release, queries };
+  }
+
+  async function serviceWith(client: unknown): Promise<DatabaseService> {
+    const service = await buildService(true);
+    // connect() only creates a real pool when pool/db are unset; inject fakes so no database is touched.
+    Object.assign(service, { pool: { connect: async () => client }, db: {} });
+    return service;
+  }
+
+  it('destroys the client when begin fails, instead of leaking it', async () => {
+    const { client, release } = withFakePool('begin');
+    const service = await serviceWith(client);
+    await expect(service.transaction(async () => 'never')).rejects.toThrow('connection terminated');
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(release).toHaveBeenCalledWith(true);
+  });
+
+  it('returns a healthy client to the pool when the callback throws, and surfaces the callback error', async () => {
+    const { client, release, queries } = withFakePool();
+    const service = await serviceWith(client);
+    await expect(
+      service.transaction(async () => {
+        throw new Error('business rule');
+      }),
+    ).rejects.toThrow('business rule');
+    expect(queries.some((text) => text.startsWith('rollback'))).toBe(true);
+    expect(release).toHaveBeenCalledWith(false);
+  });
+
+  it('destroys the client when rollback itself fails', async () => {
+    const { client, release } = withFakePool('rollback');
+    const service = await serviceWith(client);
+    await expect(
+      service.transaction(async () => {
+        throw new Error('business rule');
+      }),
+    ).rejects.toThrow();
+    expect(release).toHaveBeenCalledWith(true);
+  });
+
+  it('survives an error event on the checked-out client and destroys it', async () => {
+    const { client, release } = withFakePool();
+    const service = await serviceWith(client);
+    await expect(
+      service.transaction(async () => {
+        client.emit('error', new Error('server closed the connection'));
+        return 'done';
+      }),
+    ).resolves.toBe('done');
+    expect(release).toHaveBeenCalledWith(true);
+    expect(client.listenerCount('error')).toBe(0);
+  });
+
+  it('commits and releases normally on success', async () => {
+    const { client, release, queries } = withFakePool();
+    const service = await serviceWith(client);
+    await expect(service.transaction(async () => 42)).resolves.toBe(42);
+    expect(queries.some((text) => text.startsWith('commit'))).toBe(true);
+    expect(release).toHaveBeenCalledWith(false);
   });
 });
